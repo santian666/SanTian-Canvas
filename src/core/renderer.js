@@ -498,6 +498,78 @@
     ctx.fill();
   }
 
+  var MODEL_BADGE_THEME = {
+    doubao: { label: '豆包', bg: 'rgba(59,130,246,.16)', border: 'rgba(96,165,250,.36)', fg: '#93c5fd' },
+    muse:   { label: 'Muse', bg: 'rgba(168,85,247,.16)', border: 'rgba(192,132,252,.36)', fg: '#d8b4fe' },
+    api:    { label: 'API',  bg: 'rgba(16,185,129,.16)', border: 'rgba(52,211,153,.36)', fg: '#6ee7b7' },
+    dola:   { label: 'DOLA', bg: 'rgba(255,255,255,.09)', border: 'rgba(255,255,255,.20)', fg: '#d4d4d8' },
+    gpt:    { label: 'GPT',  bg: 'rgba(255,255,255,.09)', border: 'rgba(255,255,255,.20)', fg: '#d4d4d8' }
+  };
+
+  /** 已出结果的卡片右上角型号徽标数据（未出图/本地导入/一键识别卡不显示） */
+  AC.nodeModelBadge = function (node) {
+    if (!node || !AC.isCard(node) || node.recog) return null;
+    if (AC.isMedia(node)) {
+      if (!node.src || (!node.genBy && node.made !== 'gen')) return null;
+    } else if (node.type === 'text') {
+      if (!(node.text && node.genBy)) return null;
+    } else {
+      return null;
+    }
+    var gb = node.genBy || ((node.made === 'gen' && node.gen) ? { chan: node.gen.chan || 'doubao', model: node.gen.model || '' } : null);
+    if (!gb) return null;
+    var ch = String(gb.chan || 'doubao').toLowerCase();
+    var th = MODEL_BADGE_THEME[ch] || { label: ch, bg: 'rgba(255,255,255,.09)', border: 'rgba(255,255,255,.20)', fg: '#d4d4d8' };
+    var m = String(gb.model || '').trim();
+    var text = th.label;
+    if (ch === 'muse') {
+      text = m ? ('Muse · ' + m) : 'Muse';
+    } else if (ch === 'api') {
+      text = m ? ('API · ' + m) : (gb.accName ? ('API · ' + gb.accName) : 'API');
+    } else if (m) {
+      text = th.label + ' · ' + m;
+    }
+    return { chan: ch, text: text, bg: th.bg, border: th.border, fg: th.fg };
+  };
+
+  function drawModelBadge(ctx, node, R) {
+    var badge = AC.nodeModelBadge(node);
+    if (!badge) return;
+    var L = AC.mediaLayout(node);
+    var rightEdge = node.x + node.w - L.labelInset;
+    var minLeft = R.row.x + R.row.w + R.font * 0.6;
+    var avail = rightEdge - minLeft;
+    if (avail < R.font * 2.4) return;
+    ctx.save();
+    var bf = Math.max(9, R.font * 0.78);
+    ctx.font = '600 ' + bf + 'px ' + FONT_STACK;
+    var padX = bf * 0.62;
+    var maxTextW = Math.max(0, avail - padX * 2);
+    var label = badge.text;
+    if (ctx.measureText(label).width > maxTextW) {
+      while (label.length > 1 && ctx.measureText(label + '…').width > maxTextW) {
+        label = label.slice(0, -1);
+      }
+      label = label + '…';
+    }
+    var tw = ctx.measureText(label).width;
+    var bw = Math.min(avail, tw + padX * 2);
+    var bh = R.font * 1.12;
+    var bx = rightEdge - bw;
+    var by = R.mid - bh / 2;
+    ctx.fillStyle = badge.bg;
+    AC.roundRectPath(ctx, bx, by, bw, bh, bh / 2);
+    ctx.fill();
+    ctx.strokeStyle = badge.border;
+    ctx.lineWidth = Math.max(0.6, 1 / (ctx.__scale || 1));
+    ctx.stroke();
+    ctx.fillStyle = badge.fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + bw / 2, R.mid);
+    ctx.restore();
+  }
+
   /** 名字那一行。平时灰 #a1a1a1，鼠标碰到 → 纯白 + 露出铅笔（两张参考截图对上）；
       正在就地改名时整行让给那个输入框（图标、铅笔都不画），否则字会重影一层 */
   function drawMediaLabel(ctx, node, opts) {
@@ -524,6 +596,7 @@
     ctx.fillText(node.name, tx, R.y + f);
 
     if (sel || hot) drawPenGlyph(ctx, R.penBox, hot ? '#ffffff' : '#a1a1a1');
+    drawModelBadge(ctx, node, R);
   }
 
   /** 名字右边那颗铅笔（选中或悬停才露）：斜铅笔 = 右上一个半圆头 → 笔身一路到左下 →

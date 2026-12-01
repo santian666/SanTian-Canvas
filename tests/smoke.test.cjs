@@ -786,6 +786,54 @@ test('AC.Inject.muse.waitFn accepts narrow 9:16 & 16:9 videos, keeps blocking 12
   assert.strictEqual(res.items[0].remoteUrl, 'https://cdn.muse.ai/out-916.mp4');
 });
 
+test('AC.nodeModelBadge formats platform & model pills only for generated nodes and clears on file replace', () => {
+  const { AC } = createBrowserSandbox(true);
+  const app = makeFakeApp(AC);
+
+  assert.strictEqual(AC.nodeModelBadge(AC.makeNode('image', 0, 0, { src: '' })), null);
+  assert.strictEqual(AC.nodeModelBadge(AC.makeNode('image', 0, 0, { src: 'med://x.png', made: 'file' })), null);
+
+  const dv = AC.makeNode('video', 0, 0, {
+    src: 'med://v.mp4',
+    made: 'gen',
+    genBy: { chan: 'doubao', model: 'Seedance 2.0 Fast' }
+  });
+  assert.strictEqual(AC.nodeModelBadge(dv).chan, 'doubao');
+  assert.strictEqual(AC.nodeModelBadge(dv).text, '豆包 · Seedance 2.0 Fast');
+
+  const legacyImg = AC.makeNode('image', 0, 0, {
+    src: 'med://i.png',
+    made: 'gen',
+    gen: { chan: 'doubao', model: 'Seedream 5.0 Flash' }
+  });
+  assert.strictEqual(AC.nodeModelBadge(legacyImg).text, '豆包 · Seedream 5.0 Flash');
+
+  const museImg = AC.makeNode('image', 0, 0, {
+    src: 'med://m.png',
+    made: 'gen',
+    genBy: { chan: 'muse', model: '' }
+  });
+  assert.strictEqual(AC.nodeModelBadge(museImg).chan, 'muse');
+  assert.strictEqual(AC.nodeModelBadge(museImg).text, 'Muse');
+
+  const apiTxt = AC.makeNode('text', 0, 0, {
+    text: 'hello',
+    genBy: { chan: 'api', model: 'gpt-4o' }
+  });
+  assert.strictEqual(AC.nodeModelBadge(apiTxt).chan, 'api');
+  assert.strictEqual(AC.nodeModelBadge(apiTxt).text, 'API · gpt-4o');
+
+  assert.strictEqual(AC.nodeModelBadge(AC.makeNode('text', 0, 0, { text: 'notes' })), null);
+  assert.strictEqual(AC.nodeModelBadge(AC.makeNode('text', 0, 0, {
+    text: 'recog', recog: true, genBy: { chan: 'doubao', model: 'x' }
+  })), null);
+
+  app.doc.add(dv);
+  app.cmd.setMedia(dv, 'data:image/png;base64,AA==', 'file');
+  assert.strictEqual(dv.genBy, undefined);
+  assert.strictEqual(AC.nodeModelBadge(dv), null);
+});
+
 Promise.all(asyncTests.map(async (t) => {
   try {
     await t.promise;

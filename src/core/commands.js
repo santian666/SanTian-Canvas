@@ -171,6 +171,7 @@
     if (node.type === 'video' && node.src && node.src !== ref) AC.stopVideo(node.src);
     node.src = ref;
     if (from) node.made = from;
+    if (from === 'file') delete node.genBy;
     node.playing = false;
     var probe = node.type === 'video' ? AC.sizeOfVideo : AC.sizeOfImage;
     probe(url, function (iw, ih) {

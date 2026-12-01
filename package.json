@@ -1,6 +1,6 @@
 {
   "name": "wuxian-huabu",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "SanTian Canvas：节点式 AI 画布桌面软件",
   "main": "boot.cjs",

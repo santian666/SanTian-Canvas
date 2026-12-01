@@ -2142,6 +2142,12 @@
       AC.Pool.open();
       return;
     }
+    var genBy = {
+      chan: chan || 'doubao',
+      model: chan === 'muse' ? '' : String(g.model || '').trim(),
+      accName: (acc && acc.name) ? String(acc.name) : '',
+      provider: (acc && acc.provider) ? String(acc.provider) : ''
+    };
     /* 记下这一单走的是哪个账号（用户 2026-10-21 要：选中卡片按 W 跳回那个账号那页、它自己那条对话）。
        只有网页那一条有"哪一扇页"这回事 —— 接口那一条没有页面，就不记，免得 W 跳去一个没页的账号。
        ⚠ **回传那一趟不许改这一格**（#7 G3）：它不是"新的一单走哪家"，而是"去这一单当初那条对话捞图"，
@@ -2589,6 +2595,8 @@
            setProp 是"文本卡片"平时手打那条路同一个口子（接口那一路的反推也是走它写的，一直没出过这问题）。 */
         app.cmd.setProp([node.id], 'text', txt);
         var 卡 = app.doc.byId(node.id) || node;
+        卡.genBy = Object.assign({}, genBy);
+        卡.made = 'gen';
         AC.autoHeight(app.measureCtx, 卡);      /* 卡高跟着这段字长，跟他在卡里手打时同一套 */
         if (miss) app.ui.toast('反推好了，但这几项跟你面板选的不一样：' + miss, 1);
         tr.finish('成功（文本 ' + txt.length + ' 字）');
@@ -2661,6 +2669,7 @@
         return;
       }
       app.cmd.setMedia(卡, res.srcs[0].src, 'gen');
+      卡.genBy = Object.assign({}, genBy);
       /* 多出来的那几张同样过一道：参考图不许长成新节点（他说的"丢失的图重新在画布创建了图片节点"）。 */
       var extra = res.srcs.slice(1).filter(function (one) { return !撞参考(one); });
       /* ⚠ 只有"面板要 2/3/4 张、豆包给得更多"时这一路才会有东西（链路那边 `keep = srcs.slice(0, want)`，
@@ -2669,7 +2678,7 @@
       extra.forEach(function (one) {
         /* 新卡挂在**活的那张**旁边（旧对象上的 x/y 是他移动之前的老位置，会看着像"错位多出一张"） */
         var n = app.cmd.addConnected(卡, one.video ? 'video' : 'image', 'right');
-        if (n) { n.src = AC.Media.keep(one.src); n.made = 'gen'; n.at = Date.now(); }   /* 生成的那一刻 = 图落回卡片这一刻（资产管理按它排最新） */
+        if (n) { n.src = AC.Media.keep(one.src); n.made = 'gen'; n.at = Date.now(); n.genBy = Object.assign({}, genBy); }   /* 生成的那一刻 = 图落回卡片这一刻（资产管理按它排最新） */
       });
       tr.多出来几张 = extra.length;
       /* "回传成功"不等于"画得出来"：节点空着的时候用户只能报"没回传"，所以我按渲染那条路亲眼看一次，
@@ -2996,6 +3005,9 @@
           return;
         }
         app.cmd.setProp([node.id], 'text', r.text);
+        var 卡T = app.doc.byId(node.id) || node;
+        卡T.genBy = Object.assign({}, genBy);
+        卡T.made = 'gen';
         /* 有没带上的图就点名：那种"反推出来跟图没关系"的结果，根因都在这里（不拦这一单，但要说清缺什么） */
         app.ui.toast('文本已经写进这张卡' + (vis.没带上.length
           ? '（这次有图没带上：' + vis.没带上.join('、') + '）' : ''));
