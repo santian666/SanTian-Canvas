@@ -834,6 +834,95 @@ test('AC.nodeModelBadge formats platform & model pills only for generated nodes 
   assert.strictEqual(AC.nodeModelBadge(dv), null);
 });
 
+test('main/updater.cjs follows trusted 302 redirects via net.request and blocks untrusted redirect targets', async () => {
+  const { EventEmitter } = require('events');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'santian-upd-redir-'));
+  try {
+    const payload = Buffer.from('MZ-dummy-installer-payload');
+    const sha256 = 'sha256:' + require('crypto').createHash('sha256').update(payload).digest('hex');
+    const apiRelease = JSON.stringify({
+      tag_name: 'v1.0.5',
+      body: '',
+      published_at: '2026-12-01T00:00:00Z',
+      html_url: 'https://github.com/santian666/SanTian-Canvas/releases/tag/v1.0.5',
+      assets: [{
+        name: 'SanTian-Canvas-1.0.5-Setup.exe',
+        browser_download_url: 'https://github.com/santian666/SanTian-Canvas/releases/download/v1.0.5/SanTian-Canvas-1.0.5-Setup.exe',
+        size: payload.length,
+        digest: sha256
+      }]
+    });
+
+    const mockNet = {
+      request(opts) {
+        const req = new EventEmitter();
+        req.setHeader = () => {};
+        req.end = () => {};
+        req.abort = () => { req.aborted = true; };
+        let followed = false;
+        req.followRedirect = () => {
+          followed = true;
+          setImmediate(() => {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            res.headers = { 'content-length': String(payload.length) };
+            req.emit('response', res);
+            setImmediate(() => {
+              res.emit('data', payload);
+              res.emit('end');
+            });
+          });
+        };
+        setImmediate(() => {
+          if (opts.url.includes('api.github.com')) {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            res.headers = { 'content-type': 'application/json' };
+            req.emit('response', res);
+            setImmediate(() => {
+              res.emit('data', Buffer.from(apiRelease, 'utf8'));
+              res.emit('end');
+            });
+          } else if (opts.url.includes('/evil-redirect')) {
+            req.emit('redirect', 302, 'GET', 'https://evil.com/malware.exe');
+            assert.strictEqual(followed, false);
+            assert.strictEqual(req.aborted, true);
+          } else {
+            req.emit('redirect', 302, 'GET', 'https://release-assets.githubusercontent.com/github-production-release-asset/123/SanTian-Canvas-1.0.5-Setup.exe?token=abc');
+          }
+        });
+        return req;
+      }
+    };
+
+    const svc = updater.createUpdateService({
+      app: { getVersion: () => '1.0.4', getPath: () => tmp, quit: () => {} },
+      net: mockNet,
+      config: null,
+      getMainWindows: () => [],
+      guards: { handleMain: () => {} }
+    });
+
+    const info = await svc.checkUpdate();
+    assert.strictEqual(info.available, true);
+    assert.strictEqual(info.latestVersion, 'v1.0.5');
+
+    const dest = path.join(tmp, 'SanTian-Canvas-1.0.5-Setup.exe');
+    await svc.downloadInstaller(info.downloadUrl, dest, info.assetSize, info.assetDigest);
+    assert.deepStrictEqual(fs.readFileSync(dest), payload);
+
+    let blockedErr = null;
+    try {
+      await svc.downloadInstaller('https://github.com/santian666/SanTian-Canvas/releases/download/v1.0.5/evil-redirect', path.join(tmp, 'evil.exe'), 0, '');
+    } catch (e) {
+      blockedErr = e;
+    }
+    assert.ok(blockedErr && /拒绝非官方 GitHub 域名/.test(blockedErr.message));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 Promise.all(asyncTests.map(async (t) => {
   try {
     await t.promise;

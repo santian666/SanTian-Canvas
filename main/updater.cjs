@@ -124,35 +124,157 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
     }
   }
 
-  async function fetchTrusted(rawUrl, init, timeoutMs) {
-    let cur = validateTrustedUpdateURL(rawUrl);
-    const headers = Object.assign({ 'User-Agent': 'SanTian-Canvas/' + app.getVersion() }, (init && init.headers) || {});
-    for (let hop = 0; hop < 10; hop++) {
-      let timer = null;
-      const ctrl = new AbortController();
-      if (timeoutMs > 0) timer = setTimeout(() => ctrl.abort(new Error('请求超时')), timeoutMs);
-      try {
-        const res = await net.fetch(cur, {
-          method: (init && init.method) || 'GET',
-          headers,
-          redirect: 'manual',
-          signal: ctrl.signal
-        });
-        if (timer) clearTimeout(timer);
-        if (res.status >= 300 && res.status < 400) {
-          const loc = res.headers.get('location');
-          if (!loc) throw new Error('更新重定向缺少 Location');
-          try { if (res.body && res.body.cancel) res.body.cancel(); } catch (e) { void e; }
-          cur = validateTrustedUpdateURL(new URL(loc, cur).toString());
-          continue;
-        }
-        return res;
-      } catch (err) {
-        if (timer) clearTimeout(timer);
-        throw err;
+  function getHeader(headers, name) {
+    if (!headers || !name) return '';
+    const target = String(name).toLowerCase();
+    for (const k of Object.keys(headers)) {
+      if (String(k).toLowerCase() === target) {
+        const v = headers[k];
+        return Array.isArray(v) ? v.join(', ') : String(v || '');
       }
     }
-    throw new Error('更新请求重定向次数过多');
+    return '';
+  }
+
+  function requestTrusted(rawUrl, init, timeoutMs) {
+    const startUrl = validateTrustedUpdateURL(rawUrl);
+    const headers = Object.assign({ 'User-Agent': 'SanTian-Canvas/' + app.getVersion() }, (init && init.headers) || {});
+    return new Promise((resolve, reject) => {
+      let hops = 0;
+      let settled = false;
+      let timer = null;
+      let abortedByTimeout = false;
+
+      const req = net.request({
+        method: (init && init.method) || 'GET',
+        url: startUrl,
+        redirect: 'manual'
+      });
+
+      for (const k of Object.keys(headers)) {
+        if (headers[k] != null) req.setHeader(k, String(headers[k]));
+      }
+
+      const clearTimer = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      };
+
+      const resetTimer = (ms) => {
+        clearTimer();
+        if (ms > 0) {
+          timer = setTimeout(() => {
+            abortedByTimeout = true;
+            try { req.abort(); } catch (e) { void e; }
+            if (!settled) {
+              settled = true;
+              reject(new Error('请求超时'));
+            }
+          }, ms);
+        }
+      };
+
+      req.on('redirect', (_statusCode, _method, redirectUrl) => {
+        hops++;
+        if (hops > 10) {
+          clearTimer();
+          if (!settled) {
+            settled = true;
+            reject(new Error('更新请求重定向次数过多'));
+          }
+          try { req.abort(); } catch (e) { void e; }
+          return;
+        }
+        try {
+          validateTrustedUpdateURL(redirectUrl);
+        } catch (err) {
+          clearTimer();
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+          try { req.abort(); } catch (e) { void e; }
+          return;
+        }
+        resetTimer(timeoutMs);
+        try {
+          req.followRedirect();
+        } catch (err) {
+          clearTimer();
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        }
+      });
+
+      req.on('response', (res) => {
+        if (settled) return;
+        settled = true;
+        resolve({
+          status: res.statusCode,
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          headers: res.headers || {},
+          response: res,
+          req,
+          clearTimer,
+          touchTimer: resetTimer
+        });
+      });
+
+      req.on('error', (err) => {
+        clearTimer();
+        if (!settled) {
+          settled = true;
+          reject(abortedByTimeout ? new Error('请求超时') : err);
+        }
+      });
+
+      req.on('abort', () => {
+        clearTimer();
+        if (!settled) {
+          settled = true;
+          reject(new Error(abortedByTimeout ? '请求超时' : '请求已中止'));
+        }
+      });
+
+      resetTimer(timeoutMs);
+      req.end();
+    });
+  }
+
+  function readResponseText(resObj, maxBytes) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      let done = false;
+      const finishErr = (err) => {
+        if (done) return;
+        done = true;
+        resObj.clearTimer();
+        try { resObj.req.abort(); } catch (e) { void e; }
+        reject(err);
+      };
+      resObj.response.on('data', (chunk) => {
+        const buf = Buffer.from(chunk);
+        total += buf.length;
+        if (total > maxBytes) {
+          finishErr(new Error('发布信息体积超过限制'));
+          return;
+        }
+        chunks.push(buf);
+      });
+      resObj.response.on('end', () => {
+        if (done) return;
+        done = true;
+        resObj.clearTimer();
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      });
+      resObj.response.on('error', finishErr);
+      resObj.response.on('aborted', () => finishErr(new Error('响应连接中断')));
+    });
   }
 
   function cleanupOldUpdateArtifacts() {
@@ -172,7 +294,7 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
     const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
     let res;
     try {
-      res = await fetchTrusted(apiUrl, {
+      res = await requestTrusted(apiUrl, {
         headers: { Accept: 'application/vnd.github+json' }
       }, CHECK_TIMEOUT_MS);
     } catch (err) {
@@ -187,6 +309,8 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
     }
 
     if (res.status === 404) {
+      res.clearTimer();
+      try { res.req.abort(); } catch (e) { void e; }
       const info = {
         available: false,
         currentVersion: curVer,
@@ -199,6 +323,8 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
     }
 
     if (!res.ok) {
+      res.clearTimer();
+      try { res.req.abort(); } catch (e) { void e; }
       return {
         available: false,
         currentVersion: curVer,
@@ -208,7 +334,17 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
       };
     }
 
-    const rawText = await res.text();
+    let rawText = '';
+    try {
+      rawText = await readResponseText(res, MAX_API_JSON_BYTES);
+    } catch (err) {
+      return {
+        available: false,
+        currentVersion: curVer,
+        status: 'check_failed',
+        message: String((err && err.message) || err)
+      };
+    }
     if (Buffer.byteLength(rawText, 'utf8') > MAX_API_JSON_BYTES) {
       return {
         available: false,
@@ -284,8 +420,10 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
       const headers = {};
       if (existingSize > 0) headers.Range = `bytes=${existingSize}-`;
 
-      const res = await fetchTrusted(url, { headers }, DOWNLOAD_TIMEOUT_MS);
+      const res = await requestTrusted(url, { headers }, DOWNLOAD_TIMEOUT_MS);
       if (res.status === 416 && attempt === 0) {
+        res.clearTimer();
+        try { res.req.abort(); } catch (e) { void e; }
         try { fs.unlinkSync(destPath); } catch (e) { void e; }
         continue;
       }
@@ -293,7 +431,7 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
       let append = false;
       let total = 0;
       let downloaded = 0;
-      const contentLen = Number(res.headers.get('content-length')) || 0;
+      const contentLen = Number(getHeader(res.headers, 'content-length')) || 0;
 
       if (res.status === 206 && existingSize > 0) {
         append = true;
@@ -304,10 +442,14 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
         downloaded = 0;
         total = contentLen > 0 ? contentLen : expectedSize;
       } else {
+        res.clearTimer();
+        try { res.req.abort(); } catch (e) { void e; }
         throw new Error('下载服务器返回状态码 ' + res.status);
       }
 
       if (total > MAX_DOWNLOAD_BYTES || downloaded >= MAX_DOWNLOAD_BYTES) {
+        res.clearTimer();
+        try { res.req.abort(); } catch (e) { void e; }
         try { fs.unlinkSync(destPath); } catch (e) { void e; }
         throw new Error('更新文件大小超过 500MB 安全限制');
       }
@@ -319,42 +461,73 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
       const limit = MAX_DOWNLOAD_BYTES - downloaded;
 
       try {
-        const reader = res.body.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const chunk = Buffer.from(value);
-          writtenThisRun += chunk.length;
-          if (writtenThisRun > limit) {
-            throw new Error('更新文件大小超过安全限制');
-          }
-          downloaded += chunk.length;
-          if (!ws.write(chunk)) {
-            await new Promise((r) => ws.once('drain', r));
-          }
-          const now = Date.now();
-          if (now - lastEmitAt >= 200 || (total > 0 && downloaded >= total)) {
-            const elapsedSec = (now - lastEmitAt) / 1000;
-            const speedString = elapsedSec > 0 ? formatSpeed((downloaded - lastEmitBytes) / elapsedSec) : '';
-            const percent = total > 0 ? Math.min(100, (downloaded / total) * 100) : 0;
-            lastEmitAt = now;
-            lastEmitBytes = downloaded;
-            emitProgress({
-              phase: 'downloading',
-              percent,
-              bytes: downloaded,
-              total,
-              speedString,
-              message: `正在下载：${percent.toFixed(1)}%${speedString ? ' (' + speedString + ')' : ''}`
-            });
-          }
-        }
         await new Promise((resolve, reject) => {
-          ws.on('finish', resolve);
-          ws.on('error', reject);
-          ws.end();
+          let settledStream = false;
+          const failStream = (err) => {
+            if (settledStream) return;
+            settledStream = true;
+            res.clearTimer();
+            try { res.req.abort(); } catch (e) { void e; }
+            try { ws.destroy(); } catch (e) { void e; }
+            reject(err);
+          };
+
+          res.touchTimer(60000);
+
+          res.response.on('data', (value) => {
+            if (settledStream) return;
+            res.touchTimer(60000);
+            const chunk = Buffer.from(value);
+            writtenThisRun += chunk.length;
+            if (writtenThisRun > limit) {
+              failStream(new Error('更新文件大小超过安全限制'));
+              return;
+            }
+            downloaded += chunk.length;
+            if (!ws.write(chunk)) {
+              try { res.response.pause(); } catch (e) { void e; }
+              ws.once('drain', () => {
+                if (!settledStream) {
+                  try { res.response.resume(); } catch (e) { void e; }
+                }
+              });
+            }
+            const now = Date.now();
+            if (now - lastEmitAt >= 200 || (total > 0 && downloaded >= total)) {
+              const elapsedSec = (now - lastEmitAt) / 1000;
+              const speedString = elapsedSec > 0 ? formatSpeed((downloaded - lastEmitBytes) / elapsedSec) : '';
+              const percent = total > 0 ? Math.min(100, (downloaded / total) * 100) : 0;
+              lastEmitAt = now;
+              lastEmitBytes = downloaded;
+              emitProgress({
+                phase: 'downloading',
+                percent,
+                bytes: downloaded,
+                total,
+                speedString,
+                message: `正在下载：${percent.toFixed(1)}%${speedString ? ' (' + speedString + ')' : ''}`
+              });
+            }
+          });
+
+          res.response.on('end', () => {
+            if (settledStream) return;
+            res.clearTimer();
+            ws.end();
+          });
+
+          res.response.on('error', failStream);
+          res.response.on('aborted', () => failStream(new Error('下载连接被中断')));
+          ws.on('error', failStream);
+          ws.on('finish', () => {
+            if (settledStream) return;
+            settledStream = true;
+            res.clearTimer();
+            resolve();
+          });
         });
       } catch (err) {
+        res.clearTimer();
         try { ws.destroy(); } catch (e) { void e; }
         if (!append) { try { fs.unlinkSync(destPath); } catch (e) { void e; } }
         throw err;
@@ -450,6 +623,7 @@ function createUpdateService({ app, net, config, getMainWindows, guards }) {
   return {
     cleanupOldUpdateArtifacts,
     checkUpdate,
+    downloadInstaller,
     applyUpdate
   };
 }
