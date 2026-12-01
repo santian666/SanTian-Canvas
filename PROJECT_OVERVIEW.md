@@ -105,20 +105,20 @@ flowchart TD
 6. **左侧账号池（[accountPool.js](src/ui/accountPool.js)）与右侧资产管理栏（[assets.js](src/ui/assets.js)）**
    - 豆包 / DOLA / GPT / Muse 独立 `partition` 隔离登录与离屏保活；资产管理按来源筛选、引用统计、双击定位画布与批量下载。
 7. **设置中心（[settings.js](src/ui/settings.js) + [prefs.js](src/core/prefs.js)）**
-   - 8 个页签：`模型API`、`图片模型`、`视频模型`、`文本模型`、`默认设置`、`数据目录`（含媒体路径迁移、工程存档目录展示与「扫描未引用素材 / 清理到回收站」）、`提示音`（WebAudio 合成）、`关于`（出图说明与快捷键）。
+   - 9 个页签：`模型API`、`图片模型`、`视频模型`、`文本模型`、`默认设置`、`数据目录`（含媒体路径迁移、工程存档目录展示与「扫描未引用素材 / 清理到回收站」）、`提示音`（WebAudio 合成）、`软件更新`（GitHub Releases 检测、断点下载、SHA-256 校验与一键启动安装程序）、`关于`（出图说明与快捷键）。
 
 ---
 
-## 4. 逐文件代码详解（全项目 51 个文件 + `assets/`）
+## 4. 逐文件代码详解（全项目 52 个文件 + `assets/`）
 
-### 4.1 工程配置、主进程与自动化脚本（17 个）
+### 4.1 工程配置、主进程与自动化脚本（18 个）
 
 | 文件 | 行数 | 字节 | 核心职责 |
 | :--- | ---: | ---: | :--- |
-| [package.json](package.json) | 18 | 423 | 项目元数据与 `start` / `dev` / `check` / `test` / `pack:asar` 脚本 |
+| [package.json](package.json) | 59 | 1,246 | 项目元数据、`start` / `dev` / `check` / `test` / `pack:asar` / `build:exe` 脚本及 `electron-builder` 配置 |
 | [boot.cjs](boot.cjs) | 29 | 1,235 | 启动入口：支持 `SANTIAN_DEV=1` 开发态，否则由 `bootGuard` 拦截调试参数 |
 | [bootGuard.cjs](bootGuard.cjs) | 48 | 2,693 | 纯逻辑命令行与 `NODE_OPTIONS` 调试/注入参数检查 |
-| [main.cjs](main.cjs) | 90 | 3,531 | 主进程总装入口：组装 `main/*` 各模块并管理生命周期 |
+| [main.cjs](main.cjs) | 97 | 3,777 | 主进程总装入口：组装 `main/*` 各模块并管理生命周期 |
 | [main/config.cjs](main/config.cjs) | 130 | 3,970 | 品牌名、`userData` 固定、图标加载、启动日志与配方文件读取 |
 | [main/security.cjs](main/security.cjs) | 87 | 2,848 | `isMainSender`、IPC 安全守卫工厂 `createIpcGuards`、访客会话权限加固 |
 | [main/projectsStore.cjs](main/projectsStore.cjs) | 180 | 5,508 | 原子文件工程存储（临时文件 + `.bak` + `rename`）及 `desktop:store*` IPC |
@@ -126,6 +126,7 @@ flowchart TD
 | [main/netAndFiles.cjs](main/netAndFiles.cjs) | 312 | 13,150 | 剪贴板、`safeStorage` DPAPI、HTTP 转发、保存/选目录对话框、`envInfo` |
 | [main/guestCdp.cjs](main/guestCdp.cjs) | 336 | 14,181 | 账号分区查询、Cookie/无头运行、JS 注入、剪贴板粘图与 CDP `setFileInputFiles` |
 | [main/capture.cjs](main/capture.cjs) | 194 | 6,962 | 按账号分格的 CDP 网络抓包、自动超时释放与页销毁切换 |
+| [main/updater.cjs](main/updater.cjs) | 373 | 12,812 | GitHub Releases 版本检测、受信任域名/重定向校验、断点下载、SHA-256 校验与安装拉起 |
 | [main/window.cjs](main/window.cjs) | 119 | 3,944 | `sandbox: true` 主窗口创建、本地导航守卫、单实例锁与 ACK 握手 |
 | [preload.cjs](preload.cjs) | 77 | 6,801 | 通过 `contextBridge` 暴露 `window.desktop`（47 个桌面桥接口） |
 | [index.html](index.html) | 58 | 2,208 | 渲染进程页面骨架、长任务探针及 32 个 `<script>` 顺序加载 |
@@ -205,6 +206,9 @@ npm.cmd test
 
 # 5. 打包并校验 dist/app.asar（可直接替换绿色版 resources/app.asar）
 npm.cmd run pack:asar
+
+# 6. 构建 Windows NSIS .exe 安装包（输出至 dist-release/）
+npm.cmd run build:exe
 ```
 
 ### 常见二开注意点

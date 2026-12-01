@@ -9,9 +9,51 @@
     "dev": "node scripts/dev.cjs",
     "check": "node scripts/check.cjs",
     "test": "node tests/smoke.test.cjs",
-    "pack:asar": "node scripts/pack-asar.cjs"
+    "pack:asar": "node scripts/pack-asar.cjs",
+    "build:exe": "electron-builder --win nsis --x64"
   },
   "devDependencies": {
-    "electron": "^33.2.0"
+    "electron": "^33.2.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.santian.canvas",
+    "productName": "SanTian Canvas",
+    "artifactName": "SanTian-Canvas-${version}-Setup.${ext}",
+    "directories": {
+      "output": "dist-release"
+    },
+    "files": [
+      "package.json",
+      "boot.cjs",
+      "bootGuard.cjs",
+      "main.cjs",
+      "main/**/*",
+      "preload.cjs",
+      "index.html",
+      "styles/**/*",
+      "src/**/*",
+      "assets/**/*"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SanTian Canvas",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    }
   }
 }

@@ -36,6 +36,7 @@ const bootGuard = require(path.join(ROOT, 'bootGuard.cjs'));
 const security = require(path.join(ROOT, 'main', 'security.cjs'));
 const { createProjectsStore } = require(path.join(ROOT, 'main', 'projectsStore.cjs'));
 const mediaBackend = require(path.join(ROOT, 'main', 'media.cjs'));
+const updater = require(path.join(ROOT, 'main', 'updater.cjs'));
 
 test('bootGuard blocks inspect / remote debugging / NODE_OPTIONS injection', () => {
   assert.strictEqual(bootGuard({ argv: ['SanTian.exe'], execArgv: [], env: {} }).拒, false);
@@ -154,7 +155,41 @@ test('main/media.cjs scanOrphansInDir & pruneOrphansInDir enforce safety & accur
   }
 });
 
-// =========================================================================
+test('main/updater.cjs semver, trusted host validation, SHA-256 verification & asset selection', async () => {
+  assert.strictEqual(updater.compareSemver('1.0.1', '1.0.0'), 1);
+  assert.strictEqual(updater.compareSemver('v1.2.0', '1.1.9'), 1);
+  assert.strictEqual(updater.compareSemver('v1.0.0', '1.0.0'), 0);
+  assert.strictEqual(updater.compareSemver('1.0.0', '1.0.1'), -1);
+
+  assert.strictEqual(updater.isTrustedGitHubDownloadHost('github.com'), true);
+  assert.strictEqual(updater.isTrustedGitHubDownloadHost('objects.githubusercontent.com'), true);
+  assert.strictEqual(updater.isTrustedGitHubDownloadHost('evil.com'), false);
+  assert.throws(() => updater.validateTrustedUpdateURL('http://github.com/a.exe'));
+  assert.throws(() => updater.validateTrustedUpdateURL('https://evil.com/a.exe'));
+  assert.ok(updater.validateTrustedUpdateURL('https://github.com/santian666/SanTian-Canvas/releases/download/v1.0.1/Setup.exe'));
+
+  const picked = updater.pickReleaseAsset([
+    { name: 'notes.txt', browser_download_url: 'https://github.com/santian666/SanTian-Canvas/releases/download/v1.0.1/notes.txt', size: 10 },
+    { name: 'fake.exe', browser_download_url: 'https://evil.com/fake.exe', size: 100 },
+    { name: 'SanTian-Canvas-1.0.1-Setup.exe', browser_download_url: 'https://github.com/santian666/SanTian-Canvas/releases/download/v1.0.1/SanTian-Canvas-1.0.1-Setup.exe', size: 999, digest: 'sha256:' + 'a'.repeat(64) }
+  ]);
+  assert.ok(picked);
+  assert.strictEqual(picked.name, 'SanTian-Canvas-1.0.1-Setup.exe');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'santian-upd-'));
+  try {
+    const f = path.join(tmp, 'test.bin');
+    const content = Buffer.from('hello-santian-updater');
+    fs.writeFileSync(f, content);
+    const expected = require('crypto').createHash('sha256').update(content).digest('hex');
+    assert.strictEqual(await updater.verifyFileSHA256(f, 'sha256:' + expected), true);
+    let rejected = false;
+    try { await updater.verifyFileSHA256(f, 'sha256:' + '0'.repeat(64)); } catch (e) { rejected = true; }
+    assert.strictEqual(rejected, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
 // 2. Frontend Browser-Sandbox VM Smoke Tests
 // =========================================================================
 

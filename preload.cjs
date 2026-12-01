@@ -72,5 +72,14 @@ contextBridge.exposeInMainWorld('desktop', {
   storeListKeys: () => ipcRenderer.invoke('desktop:storeListKeys'),
   /* 媒体库未使用素材扫描与回收站清理 */
   mediaScanOrphans: (activeRefs, minAgeDays) => ipcRenderer.invoke('desktop:mediaScanOrphans', Array.isArray(activeRefs) ? activeRefs : [], +minAgeDays || 0),
-  mediaPruneOrphans: (names) => ipcRenderer.invoke('desktop:mediaPruneOrphans', Array.isArray(names) ? names : [])
+  mediaPruneOrphans: (names) => ipcRenderer.invoke('desktop:mediaPruneOrphans', Array.isArray(names) ? names : []),
+  /* GitHub Releases 软件更新 */
+  updateCheck: () => ipcRenderer.invoke('desktop:updateCheck'),
+  updateApply: () => ipcRenderer.invoke('desktop:updateApply'),
+  updateLastInfo: () => ipcRenderer.invoke('desktop:updateLastInfo'),
+  onUpdateProgress: (cb) => {
+    const h = (e, d) => { try { if (typeof cb === 'function') cb(d); } catch (err) { void err; } };
+    ipcRenderer.on('desktop:updateProgress', h);
+    return () => ipcRenderer.removeListener('desktop:updateProgress', h);
+  }
 });

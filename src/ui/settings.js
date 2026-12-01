@@ -74,6 +74,7 @@
   /* 从账号池跳过来时要选中并聚焦的那张卡（画完就清，不是一条状态） */
   var focusCard = null;
   var orphanScan = null;
+  var updInfo = null, updBusy = false, updChecking = false, updProg = null, updErr = '';
 
   var PAGES = [
     { id: 'api', label: '模型API' },
@@ -83,6 +84,7 @@
     { id: 'chan', label: '默认设置' },
     { id: 'dir', label: '数据目录' },
     { id: 'sound', label: '提示音' },      /* 用户 2026-10-21：提示音挪到数据目录下面 */
+    { id: 'update', label: '软件更新' },
     { id: 'about', label: '关于' }
   ];
 
@@ -655,6 +657,57 @@
       '</div></div>';
   }
 
+  /* ---------------- 软件更新（参考 SanTian-Singbox：GitHub Releases 检测 + 断点下载 + SHA-256 校验 + 拉起安装） ---------------- */
+
+  function updateHtml() {
+    var curVer = String((env && env.version) || '1.0.0').replace(/^v/i, '');
+    var repoUrl = 'https://github.com/santian666/SanTian-Canvas/releases';
+    var statusText = '点击「检查更新」获取线上最新版本信息';
+    if (updChecking) statusText = '正在连接 GitHub 检查最新版本…';
+    else if (updErr) statusText = updErr;
+    else if (updInfo) {
+      if (updInfo.status === 'update_available') statusText = '发现可用新版本：' + esc(updInfo.latestVersion);
+      else if (updInfo.status === 'check_failed') statusText = updInfo.message || '检查软件更新失败';
+      else statusText = (updInfo.message || '当前已是最新版本') + '（v' + esc(curVer) + '）';
+    }
+
+    var out = '<div class="st-card"><div class="st-h"><b>软件版本与更新检测</b>' +
+      '<span class="st-sub">GitHub Releases</span></div>' +
+      kv('当前版本', 'v' + esc(curVer)) +
+      kv('更新仓库', '<tt class="st-path">santian666/SanTian-Canvas</tt>') +
+      kv('更新状态', esc(statusText)) +
+      '<div class="st-act">' +
+      '<button class="st-btn" data-a="checkupdate"' + (updChecking || updBusy ? ' disabled' : '') + '>' +
+      (updChecking ? '检查中…' : '检查更新') + '</button>' +
+      '<button class="st-btn" data-a="openreleases">打开发布页</button>' +
+      '</div></div>';
+
+    if ((updInfo && updInfo.available) || updBusy || updProg) {
+      var info = updInfo || {};
+      var newVer = String(info.latestVersion || '').replace(/^v/i, '') || '最新';
+      var pct = updProg ? Math.min(100, Math.max(0, Math.round(updProg.percent || 0))) : 0;
+      var progMsg = updProg && updProg.message ? updProg.message : (updBusy ? '正在准备更新…' : '');
+      var speed = updProg && updProg.speedString ? ' · ' + updProg.speedString : '';
+      out += '<div class="st-card"><div class="st-h"><b>发现软件新版本</b>' +
+        '<span class="st-sub">v' + esc(curVer) + ' → v' + esc(newVer) + '</span></div>' +
+        (info.assetName ? kv('安装包', '<tt class="st-path">' + esc(info.assetName) + '</tt>' +
+          (info.assetSize ? '（' + size(info.assetSize) + '）' : '')) : '') +
+        (info.publishedAt ? kv('发布时间', esc(String(info.publishedAt).slice(0, 19).replace('T', ' '))) : '') +
+        '<div class="st-upd-notes">' + esc((info.releaseNotes && info.releaseNotes.trim()) ? info.releaseNotes.trim() : '暂无详细更新说明') + '</div>' +
+        ((updBusy || updProg) ? (
+          '<div class="st-prog-box">' +
+          '<div class="st-prog-head"><span>' + esc(progMsg) + esc(speed) + '</span><span>' + pct + '%</span></div>' +
+          '<div class="st-prog-track"><div class="st-prog-bar" style="width:' + pct + '%"></div></div>' +
+          '</div>'
+        ) : '') +
+        '<div class="st-act" style="margin-top:12px">' +
+        '<button class="st-btn st-btn-primary" data-a="applyupdate"' + (updBusy ? ' disabled' : '') + '>' +
+        (updBusy ? '正在更新…' : (updErr ? '重试更新' : '立即更新')) + '</button>' +
+        '</div></div>';
+    }
+    return out;
+  }
+
   /* ---------------- 渲染 ---------------- */
 
   function body() {
@@ -666,6 +719,7 @@
     else if (CAPS[page]) { list = modelListHtml(page); detail = modelDetailHtml(page); }
     else if (page === 'chan') detail = chanHtml();
     else if (page === 'sound') detail = soundHtml();
+    else if (page === 'update') detail = updateHtml();
     else detail = page === 'dir' ? dirHtml() : aboutHtml();
     listEl.innerHTML = list;
     /* 默认设置 / 提示音 / 数据目录 / 关于没有中间列：整栏收掉，右边铺满（跟原来两栏一个样） */
@@ -1125,6 +1179,51 @@
       }
       return;
     }
+    if (page === 'update') {
+      var du = AC.desktopApi();
+      if (a === 'openreleases') {
+        var url = (updInfo && updInfo.htmlUrl) || 'https://github.com/santian666/SanTian-Canvas/releases';
+        if (du && du.openExternal) du.openExternal(url);
+        else window.open(url, '_blank');
+        return;
+      }
+      if (a === 'checkupdate') {
+        if (!du || !du.updateCheck) return app.ui.toast('软件更新功能需要桌面版支持', 1);
+        updChecking = true; updErr = ''; updProg = null;
+        body();
+        return Promise.resolve(du.updateCheck()).then(function (r) {
+          updChecking = false;
+          updInfo = r || null;
+          if (r && r.status === 'check_failed') updErr = r.message || '检查软件更新失败';
+          body();
+        }, function (err) {
+          updChecking = false;
+          updErr = '检查软件更新失败：' + String((err && err.message) || err);
+          body();
+        });
+      }
+      if (a === 'applyupdate') {
+        if (!du || !du.updateApply) return app.ui.toast('软件更新功能需要桌面版支持', 1);
+        if (updBusy) return;
+        updBusy = true; updErr = '';
+        updProg = { phase: 'downloading', percent: 0, message: '正在连接 GitHub 下载更新包...' };
+        body();
+        return Promise.resolve(du.updateApply()).then(function (r) {
+          if (!r || !r.ok) {
+            updBusy = false;
+            updErr = (r && r.error) || '执行软件更新失败';
+            app.ui.toast(updErr, 1);
+            body();
+          }
+        }, function (err) {
+          updBusy = false;
+          updErr = '执行软件更新失败：' + String((err && err.message) || err);
+          app.ui.toast(updErr, 1);
+          body();
+        });
+      }
+      return;
+    }
     /* 中间那一列和三个模型页共用的动作（不用管当前是哪一页） */
     if (a === 'addapi') return void addProvider();
     if (a === 'goto') { page = b.getAttribute('data-pg'); return body(); }
@@ -1231,6 +1330,13 @@
       el.addEventListener('change', onChange);            /* 备注那一格：移开就存 */
       el.addEventListener('focusin', onSecIn);
       el.addEventListener('focusout', onSecOut);
+      var du = AC.desktopApi && AC.desktopApi();
+      if (du && du.onUpdateProgress) {
+        du.onUpdateProgress(function (data) {
+          updProg = data || null;
+          if (page === 'update' && AC.Settings.isOpen()) body();
+        });
+      }
     },
 
     show: show,

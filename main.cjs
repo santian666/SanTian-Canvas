@@ -14,6 +14,7 @@ const { registerNetAndFilesIpc } = require('./main/netAndFiles.cjs');
 const { createCaptureService } = require('./main/capture.cjs');
 const { createGuestCdpService } = require('./main/guestCdp.cjs');
 const { createWindowManager } = require('./main/window.cjs');
+const { createUpdateService } = require('./main/updater.cjs');
 
 const config = initConfig(app, nativeImage, __dirname);
 
@@ -52,6 +53,12 @@ guestService = createGuestCdpService({
   guards
 });
 
+const updateService = createUpdateService({
+  app, net, config,
+  getMainWindows: windowMgr.mainWindows,
+  guards
+});
+
 app.on('web-contents-created', (event, wc) => {
   try {
     if (wc.session && wc.session !== session.defaultSession) {
@@ -69,6 +76,7 @@ function startUp() {
   startedUp = true;
   config.mmark('whenReady');
   mediaMgr.readMediaDir();
+  updateService.cleanupOldUpdateArtifacts();
   try { fs.mkdirSync(mediaMgr.getMediaDir(), { recursive: true }); } catch (e) { config.boot('MEDIA-DIR ' + String((e && e.message) || e)); }
   protocol.handle('acmedia', mediaMgr.serveMedia);
   config.mmark('协议就位');
