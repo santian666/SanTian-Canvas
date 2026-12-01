@@ -185,7 +185,7 @@ flowchart TD
 ### 4.5 自动化测试与静态资源
 
 - **[tests/smoke.test.cjs](tests/smoke.test.cjs)**（494 行）：零依赖 Node 冒烟与单元测试集（覆盖 `bootGuard`、`main/security`、`main/projectsStore`、`main/media` 孤儿扫描清理、`AC.History`、`AC.SpatialIndex`、`AC.Storage` + `AC.Projects`、`AC.Media.collectLiveRefs`、`AC.Channels`、`AC.Inject.*` 隔离作用域与 `AC.GenMention`）。
-- **[assets/icon.png](assets/icon.png)**（93,832 字节）与 **[assets/icon.ico](assets/icon.ico)**（115,259 字节）：应用窗口图标与 Windows 可执行文件图标。
+- **[assets/icon.png](assets/icon.png)**（99,873 字节）与 **[assets/icon.ico](assets/icon.ico)**（112,812 字节）：应用窗口图标与 Windows 可执行文件图标。
 
 ---
 

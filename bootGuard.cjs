@@ -1,7 +1,7 @@
 'use strict';
 
 /* 起动前的第一道闸（#398，2026-11-08）：把"拿真包挂调试器、从内存里读已经解密的源码"这条最省事的路关掉。
-   实测过：`ManGoo.exe --inspect=9229` 挂上去就能在 main 进程里读到那 33 份的明文。
+   实测过：`SanTian Canvas.exe --inspect=9229` 挂上去就能在 main 进程里读到那 33 份的明文。
 
    判据只认两类东西：命令行里的调试参数、NODE_OPTIONS 里的"注入类"参数。
    故意**不**认 ELECTRON_RUN_AS_NODE —— 那个由 Electron 原生引导层消费，我们的代码根本还没跑到；
@@ -13,7 +13,7 @@
 
    返回 { 拒: true, 因: '…' } 或 { 拒: false, 因: '' }。
    ⚠ 2026-11-08 实测：`electron.exe . --inspect=9229` 里那条参数落在 **process.argv**（`execArgv` 是空的），
-      打包后的 ManGoo.exe 一样 —— 所以两份都要扫。只扫 execArgv 的话这道闸在真包里等于没装（我第一版就栽在这）。 */
+      打包后的 SanTian Canvas.exe 一样 —— 所以两份都要扫。只扫 execArgv 的话这道闸在真包里等于没装（我第一版就栽在这）。 */
 module.exports = function 该拒吗(o) {
   o = o || {};
   var 两份 = [].concat(o.argv || [], o.execArgv || []);
