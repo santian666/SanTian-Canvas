@@ -923,6 +923,37 @@ test('main/updater.cjs follows trusted 302 redirects via net.request and blocks 
   }
 });
 
+test('AC.nodeTaskInfo auto-detects task mode from upstream inputs and drives genWords / cancelLabel', () => {
+  const { AC } = createBrowserSandbox(true);
+
+  const txt = AC.makeNode('text', 0, 0, {});
+  assert.strictEqual(AC.nodeTaskInfo(txt, []).label, '文生文');
+  assert.strictEqual(AC.nodeTaskInfo(txt, []).running, '文本正在生成中');
+  assert.strictEqual(AC.nodeTaskInfo(txt, [{ type: 'text' }]).label, '文本改写');
+  assert.strictEqual(AC.nodeTaskInfo(txt, [{ type: 'image' }]).label, '图生文 · 反推');
+  assert.strictEqual(AC.nodeTaskInfo(txt, [{ type: 'image' }]).running, '正在反推提示词');
+  assert.strictEqual(AC.nodeTaskInfo(txt, [{ type: 'video' }]).label, '视频反推');
+  assert.strictEqual(AC.nodeTaskInfo(txt, [{ type: 'video' }]).running, '正在反推视频提示词');
+
+  const img = AC.makeNode('image', 0, 0, {});
+  assert.strictEqual(AC.nodeTaskInfo(img, []).label, '文生图');
+  assert.strictEqual(AC.nodeTaskInfo(img, [{ type: 'image' }]).label, '图生图');
+  assert.strictEqual(AC.nodeTaskInfo(img, [{ type: 'image' }, { type: 'image' }]).label, '多图参考生图');
+  assert.strictEqual(AC.nodeTaskInfo(img, [{ type: 'video' }]).label, '视频参考生图');
+
+  const vid = AC.makeNode('video', 0, 0, {});
+  assert.strictEqual(AC.nodeTaskInfo(vid, []).label, '文生视频');
+  assert.strictEqual(AC.nodeTaskInfo(vid, [{ type: 'image' }]).label, '图生视频 · 首帧');
+  assert.strictEqual(AC.nodeTaskInfo(vid, [{ type: 'image' }, { type: 'image' }]).label, '首尾帧生视频');
+  assert.strictEqual(AC.nodeTaskInfo(vid, [{ type: 'image' }, { type: 'image' }, { type: 'image' }]).label, '多图参考生视频');
+  assert.strictEqual(AC.nodeTaskInfo(vid, [{ type: 'video' }]).label, '视频参考生视频');
+
+  assert.strictEqual(AC.genWords(txt, 0, ''), '文本正在生成中');
+  txt._genRunning = '正在反推提示词';
+  assert.strictEqual(AC.genWords(txt, 0, ''), '正在反推提示词');
+  assert.strictEqual(AC.cancelLabel('', 'text'), '取消生成');
+});
+
 Promise.all(asyncTests.map(async (t) => {
   try {
     await t.promise;

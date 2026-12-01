@@ -443,19 +443,18 @@
       排队那一档写"前面还有 N 单"，豆包还在等确认那一档写「等待确认生成视频中」。
       文本卡这一档叫「正在反推中」（用户 2026-10-24 点名：反推的过程也要有个像图片那样的提示）。 */
   AC.genWords = function (node, ahead, note) {
-    var words = node.type === 'video' ? '视频正在生成中' : node.type === 'text' ? '正在反推中' : '图片正在生成中';
+    var words = (node && node._genRunning) ? node._genRunning
+      : (node && node.type === 'video') ? '视频正在生成中'
+      : (node && node.type === 'text') ? '文本正在生成中' : '图片正在生成中';
     if (ahead > 0) words = '排队中：前面还有 ' + ahead + ' 单';
     if (note) words = note;
     return words;
   };
-  /** 那颗的名字跟着那句状态走：还在等他回确认 = 「取消等待」；豆包已经在出片 = 「取消生成」；
-      豆包说额度用完了、卡片停在那句上 = 「取消加载」（点掉才回到能重新发的样子）；
-      文本卡那句是「正在反推中」，这颗就叫「取消反推」—— 一个字一个意思，别一处说反推一处说生成。
-      ③（#493）那一档「没找到这一单自己那条对话」也走「取消等待」：停的是同一件事 —— 这一单我们不等了。 */
   AC.cancelLabel = function (note, kind) {
     if (note === AC.WAIT_CONFIRM || note === AC.ASK_FAIL || note === AC.NO_CHAT) return '取消等待';
     if (note === AC.QUOTA_OUT || note === AC.FAILED_OUT) return '取消加载';
-    return kind === 'text' ? '取消反推' : '取消生成';
+    void kind;
+    return '取消生成';
   };
 
   /** ⤢ 那颗：照 ICONS.expand（提示词框右上角同一颗）的四条路径画 ——

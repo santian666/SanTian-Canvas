@@ -57,6 +57,126 @@
       只管外观和交互（名字行的类型图标、选中后不画四角白方块），
       凡牵扯素材本身的事（src / 上传 / 显示方式 / 进媒体库）仍然只认 isMedia。 */
   AC.isCard = (n) => AC.isMedia(n) || n.type === 'text';
+
+  /** 根据节点输出类型与连入的上游节点自动判定当前任务模式：
+      仅分 3 种输出节点（文本 / 图片 / 视频），连入什么上游就自动切换为对应的生成任务。 */
+  AC.nodeTaskInfo = function (node, refs) {
+    if (!node || !AC.isCard(node) || node.recog) return null;
+    var list = Array.isArray(refs) ? refs : [];
+    var imgN = 0, vidN = 0, txtN = 0;
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      var t = r && r.type;
+      if (t === 'image') imgN++;
+      else if (t === 'video') vidN++;
+      else if (t === 'text') txtN++;
+    }
+    if (node.type === 'text') {
+      if (vidN > 0) {
+        return {
+          mode: 'video2text', label: '视频反推',
+          running: '正在反推视频提示词', cancel: '取消生成',
+          placeholder: '描述你想从参考视频中提取或反推的内容...',
+          isReverse: true
+        };
+      }
+      if (imgN > 0) {
+        return {
+          mode: 'img2text', label: '图生文 · 反推',
+          running: '正在反推提示词', cancel: '取消生成',
+          placeholder: '描述你想从参考图中提取、分析或反推的内容...',
+          isReverse: true
+        };
+      }
+      if (txtN > 0) {
+        return {
+          mode: 'text2text', label: '文本改写',
+          running: '文本正在生成中', cancel: '取消生成',
+          placeholder: '输入对上游文本的改写、扩写、拆镜或翻译要求...',
+          isReverse: false
+        };
+      }
+      return {
+        mode: 'text2text', label: '文生文',
+        running: '文本正在生成中', cancel: '取消生成',
+        placeholder: '输入想让模型生成的文案、脚本或分镜提示词...',
+        isReverse: false
+      };
+    }
+    if (node.type === 'image') {
+      if (imgN >= 2) {
+        return {
+          mode: 'refs2img', label: '多图参考生图',
+          running: '图片正在生成中', cancel: '取消生成',
+          placeholder: '描述如何结合多张参考图生成新画面（支持 @引用）...',
+          isReverse: false
+        };
+      }
+      if (imgN === 1) {
+        return {
+          mode: 'img2img', label: '图生图',
+          running: '图片正在生成中', cancel: '取消生成',
+          placeholder: '描述如何基于参考图生成新画面（支持 @引用）...',
+          isReverse: false
+        };
+      }
+      if (vidN > 0) {
+        return {
+          mode: 'vid2img', label: '视频参考生图',
+          running: '图片正在生成中', cancel: '取消生成',
+          placeholder: '描述如何基于参考视频画面生成新图片...',
+          isReverse: false
+        };
+      }
+      return {
+        mode: 'text2img', label: '文生图',
+        running: '图片正在生成中', cancel: '取消生成',
+        placeholder: '描述你想生成的图片画面...',
+        isReverse: false
+      };
+    }
+    if (node.type === 'video') {
+      if (vidN > 0) {
+        return {
+          mode: 'vid2vid', label: '视频参考生视频',
+          running: '视频正在生成中', cancel: '取消生成',
+          placeholder: '描述如何基于参考视频生成新视频（支持 @引用）...',
+          isReverse: false
+        };
+      }
+      if (imgN === 1) {
+        return {
+          mode: 'img2vid', label: '图生视频 · 首帧',
+          running: '视频正在生成中', cancel: '取消生成',
+          placeholder: '描述基于首帧画面的动态动作与运镜...',
+          isReverse: false
+        };
+      }
+      if (imgN === 2) {
+        return {
+          mode: 'frame2vid', label: '首尾帧生视频',
+          running: '视频正在生成中', cancel: '取消生成',
+          placeholder: '描述从首帧到尾帧之间的过渡动作与运镜...',
+          isReverse: false
+        };
+      }
+      if (imgN >= 3) {
+        return {
+          mode: 'refs2vid', label: '多图参考生视频',
+          running: '视频正在生成中', cancel: '取消生成',
+          placeholder: '描述结合多张参考图生成的视频画面（支持 @引用）...',
+          isReverse: false
+        };
+      }
+      return {
+        mode: 'text2vid', label: '文生视频',
+        running: '视频正在生成中', cancel: '取消生成',
+        placeholder: '描述你想生成的视频画面、动作与运镜...',
+        isReverse: false
+      };
+    }
+    return null;
+  };
   /** 「一键识别」那张：底子还是文本卡片（卡上显示那整段字、双击就地改、右上角 ⤢ 展开成大编辑窗、
       能拖能删能存进工程），只多一个记号 `recog`。长相和大小都照图片节点下面那块生成面板（用户 2026-10-20 拿截图定的）：
       底 #141414 + 圆角 20 + 内缩 14 + 外面一圈 rgba(255,255,255,.07)，左上角一颗**点亮**的「一键识别」

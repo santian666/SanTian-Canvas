@@ -403,6 +403,7 @@
     this.el.innerHTML =
       '<div class="gp-top">' +
       '<button class="gp-pill" data-act="match" title="扫提示词里的 @名字，跟画布上的图片节点名对上就作为参考图">匹配素材</button>' +
+      '<span class="gp-mode" style="display:none"></span>' +
       '<button class="gp-exp" data-act="expand" title="展开 / 收起">' + ic('expand') + '</button>' +
       '</div>' +
       '<div class="gp-inwrap"><div class="gp-hl"></div>' +
@@ -790,13 +791,31 @@
     return true;
   };
 
+  GenPanel.prototype.paintTaskMode = function (node, list) {
+    if (!this.el) return;
+    var n = node || this.node();
+    var pill = this.el.querySelector('.gp-mode');
+    var task = n ? AC.nodeTaskInfo(n, list || refCards(this.app, n)) : null;
+    if (pill) {
+      if (task) {
+        pill.textContent = task.label;
+        pill.className = 'gp-mode k-' + (n.type || 'image');
+        pill.title = '根据连入的上游节点自动切换：' + task.label;
+        pill.style.display = '';
+      } else {
+        pill.style.display = 'none';
+      }
+    }
+    if (task && this.input) this.input.placeholder = task.placeholder;
+    var sendBtn = this.el.querySelector('[data-act="send"]');
+    if (sendBtn && task && !this.isBusy(n.id)) sendBtn.title = '生成（' + task.label + '）';
+  };
+
   GenPanel.prototype.paintChips = function () {
     var node = this.node();
     if (!node) return;
     var g = defGen(node);
-    /* 提示词框那句灰字跟着类型走：文本节点上写「描述你想生成的画面」是答非所问 */
-    var inpPh = this.el.querySelector('.gp-input');
-    if (inpPh) inpPh.placeholder = g.kind === 'text' ? '想让模型写点什么...' : '描述你想生成的画面...';
+    this.paintTaskMode(node);
     var set = function (act, text, key) {
       var b = this.el.querySelector('[data-act="' + act + '"] .lb');
       if (!b) return;
@@ -902,6 +921,7 @@
     }
     var list = refCards(this.app, node);
     this._refList = list;
+    if (node) this.paintTaskMode(node, list);
     /* 线被剪掉了（✕、画布上双击那根线、把那张卡删了）→ 提示词里那条 @[名字]【参考XN】整段跟着走
        （用户 2026-10-23）。只跟 @ 绑来的那几条：手拖的线他随时会剪、剪完还想留着句子里那个名字。
        对账按**节点 id**，不按名字 —— 他把素材卡改了名，那条引用还在，不该当成断开。 */
@@ -1293,12 +1313,10 @@
      他自己写的提示词多半以「。」收尾，把句号吃掉等于改了人家的正文。 */
   var OUR_IMG_TAIL = [
     /[，,、；;\s]*生成图片使用[^\n]*$/,
-    /* 老版（「生成图片…」那一句还没有之前）只往末尾补过一句「图片比例X」：它得单独削得动，
-       否则换一次渠道就叠成「…，图片比例9:16，图片比例9:16」（他 2026-10-31 23:18 那张截图里
-       正是这一串 —— 后面那句是我们补的，前面那句是上一次留下的旧尾巴）。 */
     /[，,、；;\s]*图片比例\s*[:：]?\s*\d+\s*[:：]\s*\d+[。.]?$/,
     /[，,、；;\s]*生成图片一次生成[^\n]*$/,
-    /[，,、；;\s]*(?:图片比例)?[^\n]*一次生成\s*\d+\s*张不同的(?:图|图片)[。.]?$/
+    /[，,、；;\s]*(?:图片比例)?[^\n]*一次生成\s*\d+\s*张不同的(?:图|图片)[。.]?$/,
+    /[，,、；;\s]*生成图片[。.]?$/
   ];
   function stripOurImageTail(s) {
     var last;
@@ -1308,11 +1326,8 @@
   /* 视频那一句同样循环削（三半句可有可无，一条正则说不清）。分隔符里比图片那份多了个 \n ——
      老版那五行是整段换行挂在末尾的，换档时得连换行一起收干净。 */
   var OUR_VID_TAIL = [
-    /[，,、；;\s\n]*生成视频使用[^\n]*$/,
+    /[，,、；;\s\n]*生成视频(?:使用|[，,]?视频比例|[，,]?视频时长)[^\n]*$/,
     /[，,、；;\s\n]*视频比例[^\n]*$/,
-    /* #507：API 那条的新句子是「视频比例X，视频分辨率Y，视频时长为Z秒」—— 上面那行「视频比例…」
-       已经把整条吃到行尾，但**比例是「自动」时句子从「视频分辨率」开头**，那一档必须单独削得动，
-       否则换一次分辨率就叠成「…，视频分辨率1080P，视频分辨率720P」（11-08 那张截图的形状）。 */
     /[，,、；;\s\n]*视频分辨率[^\n]*$/,
     /[，,、；;\s\n]*视频时长\s*\d+(?:\.\d+)?\s*秒[。.]?$/
   ];
@@ -1322,13 +1337,8 @@
     return s.replace(/\s+$/, '');
   }
 
-  /** 视频 + 豆包生成：末尾那一句照面板下拉选的三档写（用户 2026-10-21 定的原话格式 ——
-      选 Seedance 2.0 Fast、16:9、15 秒 → 「生成视频使用 Seedance 2.0 Fast 模型，视频比例16:9，视频时长15秒」）。
-      它**取代**原先那五行「明确要求」：他现在给的这条路是"豆包回一句要确认 → 我们回一句确认生成视频"，
-      不再靠那段话压着它别问；值也只写一遍，读着清楚。
-      缺哪一档就不写哪一半：没模型不写模型、比例「自动」不写比例；时长视频一定要（下拉里总有个值）。 */
   function vidTail(g) {
-    /* 「Muse生成」不写模型那半句：那一页没有这颗下拉（用户 2026-10-31 点名去掉红框那颗）*/
+    /* 「Muse生成」不写模型那半句：那一页没有这颗下拉（用户 2026-10-31 点名去掉红框那颗） */
     var m = g.chan === 'muse' ? '' : String(g.model || '').trim();
     var r = String(g.ratio || '').split('/')[0].trim();
     if (r === '自动') r = '';
@@ -1338,7 +1348,7 @@
     if (m) parts.push('使用 ' + m + ' 模型');
     if (r) parts.push('视频比例' + r);
     parts.push('视频时长' + d + '秒');
-    return (m || r ? '生成视频' : '') + parts.join('，');
+    return (m ? '生成视频' : '生成视频，') + parts.join('，');
   }
 
   /** #507（用户 2026-11-16 点名）：「API生成」那条视频也要在提示词末尾带上面板选的三档 ——
@@ -1388,6 +1398,7 @@
       /* 三档全空（没模型、比例自动、就 1 张）→ 一个字都不补，别在人家正文后面挂个空壳。
          只有"几张"这一项时沿用老那句的写法（前面不挂「生成图片」，读着才顺）。 */
       if (parts.length) want = (m || r ? '生成图片' : '') + parts.join('，');
+      else want = '生成图片';
     }
     return want;
   }
@@ -1691,7 +1702,9 @@
        真卡住了也不会永远点不动：图片 150 秒、整批 20 分钟各有看门狗自己放开。 */
     if (b) {
       b.disabled = on;
-      b.title = on ? '这张卡正在生成中，图好了会自动回到卡片上' : '生成';
+      var curNd = this.node();
+      var tInfo = (!on && curNd && AC.nodeTaskInfo) ? AC.nodeTaskInfo(curNd, this._refList || []) : null;
+      b.title = on ? '这张卡正在生成中' : (tInfo ? ('生成（' + tInfo.label + '）') : '生成');
     }
     /* 「取消等待 / 取消生成」：这一单在跑就一直露着（用户 2026-10-23 #293：正在生成中也要有一颗能结束，
        别让他对着一直加载的卡片没办法）。名字跟着卡片那句状态走：豆包还在等他回那句确认 = 「取消等待」，
@@ -1708,7 +1721,7 @@
         (nt === 'video' ? '回传视频' : '回传图片') + '（去这条对话取）」还能取回来';
       /* 文本卡这一档不写"右键回传"：那段字没有"回传"那一手（右键那两颗只管图和视频），
          说了就是骗人 —— 它要重看就在豆包那条对话里自己复制，或者再点一次生成。 */
-      var askTip = '这一单不等了：这张卡退出反推，可以重新发。豆包那边停不下来 —— 它把那段字写完也不会自己回到这张卡上';
+      var askTip = '这一单不等了：这张卡退出文本生成，可以重新发。豆包那边停不下来 —— 它把那段字写完也不会自己回到这张卡上';
       var quotaTip = '点一下把这句提示语从卡片上清掉，这张卡回到能重新发的样子：' +
         '换一个还有额度的豆包账号、或者等它明天恢复，再点发送';
       /* ③（#493）「没找到这一单自己那条对话」：底下那颗的名字跟 WAIT_CONFIRM/ASK_FAIL 同一档（停的是同一件事），
@@ -1896,6 +1909,8 @@
     if (this.busyAt) delete this.busyAt[id];
     if (this.busyAhead) delete this.busyAhead[id];
     if (this.busyNote) delete this.busyNote[id];
+    var curNode = this.app && this.app.doc && this.app.doc.byId(id);
+    if (curNode) delete curNode._genRunning;
     this.paintBusy();
     this.app.ui.toast(why || '已经不等你刚才那一单了（豆包那边可能还在出图）：现在可以重新发', 1);
     return true;
@@ -1948,11 +1963,11 @@
         '取消了等待：豆包那边没开始出片，这张卡回到没点发送的样子' +
         '（输入框里要是已经替你打好了那句「确认生成视频」，我没撤 —— 要发就点发送，不想要就删掉）', by);
     }
-    /* 文本那一单（反推）：那段字没有"回传"那一手，说"右键回传"就是骗人。
+    /* 文本那一单：那段字没有"回传"那一手，说"右键回传"就是骗人。
        它要是已经写完了，就在豆包那条对话里自己复制，或者再点一次生成。 */
     if (nd && nd.type === 'text') {
       return this.stopBusy(nid,
-        '取消了这一单：这张卡退出反推，可以重新发。豆包那边停不下来 —— 它把那段字写完也不会自己回到这张卡上，' +
+        '取消了这一单：这张卡退出生成，可以重新发。豆包那边停不下来 —— 它把那段字写完也不会自己回到这张卡上，' +
         '要是它其实已经写完了，去那条对话里自己复制，或者再点一次生成', by);
     }
     return this.stopBusy(nid,
@@ -2186,8 +2201,8 @@
     function 活卡() { return 出发键 === app.storage.key ? app.doc.byId(node.id) : null; }
     /* 这一单是什么时候发出去的：刚发出去那一秒多不认「取消」那一下（见 cancelWait 开头） */
     (this.busySince || (this.busySince = {}))[node.id] = Date.now();
-    /* 渲染器看这张表：有这一项就把卡片盖成骨架、框内写"图片/视频正在生成中"（值 = 这一单在做啥）。
-       busyAhead 记的是"这张卡前面还排着几单"（豆包只有一扇窗口，见 doubaoWeb 那段队列），渲染器据此改写那句。 */
+    var taskInfo = AC.nodeTaskInfo(node, 这一单的参考);
+    node._genRunning = taskInfo ? taskInfo.running : '';
     (this.busyAt || (this.busyAt = {}))[node.id] = g.kind === 'video' ? 'video' : g.kind === 'text' ? 'text' : 'image';
     (this.busyAhead || (this.busyAhead = {}))[node.id] = 0;
     /* busyNote 是那句"等待确认生成视频中"那一档（用户 2026-10-21：确认没提交上去之前不许写着像已经在出了）。
@@ -2362,6 +2377,9 @@
         if (self.busyAt) delete self.busyAt[node.id];      // 卡片上那句"正在生成中"到这就该没了
         if (self.busyAhead) delete self.busyAhead[node.id];
         if (self.busyNote) delete self.busyNote[node.id];
+        delete node._genRunning;
+        var liveN = app.doc && app.doc.byId(node.id);
+        if (liveN) delete liveN._genRunning;
         self.paintBusy();
       }
       /* 一次性记录仪：这条链路来回修了五轮还在猜"哪一环断的"，因为没人把过程留下来。
@@ -2598,7 +2616,7 @@
         卡.genBy = Object.assign({}, genBy);
         卡.made = 'gen';
         AC.autoHeight(app.measureCtx, 卡);      /* 卡高跟着这段字长，跟他在卡里手打时同一套 */
-        if (miss) app.ui.toast('反推好了，但这几项跟你面板选的不一样：' + miss, 1);
+        if (miss) app.ui.toast((taskInfo && taskInfo.isReverse ? '反推好了' : '文本已生成') + '，但这几项跟你面板选的不一样：' + miss, 1);
         tr.finish('成功（文本 ' + txt.length + ' 字）');
         AC.chime();
         self.paintChips();
