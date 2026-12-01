@@ -1,0 +1,63 @@
+name: Build and Upload Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload to
+        required: true
+        default: v1.0.0
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run checks and smoke tests
+        run: |
+          node scripts/check.cjs
+          node tests/smoke.test.cjs
+
+      - name: Build Windows NSIS installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build:exe
+
+      - name: Upload installer to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $exe = Get-ChildItem -Path "dist-release" -Filter "SanTian-Canvas-*-Setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Setup exe not found in dist-release" }
+          gh release view $tag --repo "${{ github.repository }}" 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $exe.FullName --repo "${{ github.repository }}" --title "SanTian Canvas $tag" --notes=""
+          } else {
+            $rel = gh api "repos/${{ github.repository }}/releases/tags/$tag" | ConvertFrom-Json
+            foreach ($a in $rel.assets) {
+              if ($a.name -eq $exe.Name) {
+                gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$($a.id)"
+              }
+            }
+            gh release upload $tag $exe.FullName --repo "${{ github.repository }}" --clobber
+          }
