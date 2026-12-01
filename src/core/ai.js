@@ -25,10 +25,8 @@
   var PROVIDERS = {
     doubao: { label: '豆包', login: 'https://www.doubao.com/', web: true, host: 'www.doubao.com' },
     dola: { label: 'DOLA', login: 'https://www.dola.com/', web: true, host: 'www.dola.com' },
-    gpt: { label: 'GPT', login: 'https://chatgpt.com/', web: true, host: 'chatgpt.com' },
-    /* 用户 2026-10-31 点名要加的第四家。跟 DOLA / GPT 同一档：这一栏只负责挂登录窗 + 按账号独立存 CK，
-       自动出图/回传那条链只标定过豆包，别的一律还没接（别照豆包那套选择器去猜它的页面）。 */
     muse: { label: 'Muse', login: 'https://muse.ai/', web: true, host: 'muse.ai' },
+    gpt: { label: 'GPT', login: 'https://chatgpt.com/', web: true, host: 'chatgpt.com' },
     ark: { label: '火山方舟 Ark', doc: 'https://www.volcengine.com/docs/82379/1541523' },
     openai: { label: 'OpenAI 兼容', doc: '' }
   };

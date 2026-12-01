@@ -18,12 +18,12 @@
   var captureAccountId = null;   /* 这一趟抓取记在哪一格（停止要报回同一个 id：抓包按账号一格） */
   var museProbing = false;       /* Muse 并行探针在跑（那一趟要独占 Muse 页，按钮先按住不许再点） */
 
-  /* 分类照参考图：豆包 / DOLA / GPT / Muse。原来还有第五颗「API」放接口账号，用户 2026-10-16 圈掉了 */
+  /* 分类：豆包 / DOLA / Muse / GPT */
   var TABS = [
     { id: 'doubao', label: '豆包', providers: ['doubao'] },
     { id: 'dola', label: 'DOLA', providers: ['dola'] },
-    { id: 'gpt', label: 'GPT', providers: ['gpt'] },
-    { id: 'muse', label: 'Muse', providers: ['muse'] }
+    { id: 'muse', label: 'Muse', providers: ['muse'] },
+    { id: 'gpt', label: 'GPT', providers: ['gpt'] }
   ];
 
   function tabOf(id) {
