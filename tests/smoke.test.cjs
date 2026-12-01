@@ -37,6 +37,7 @@ const security = require(path.join(ROOT, 'main', 'security.cjs'));
 const { createProjectsStore } = require(path.join(ROOT, 'main', 'projectsStore.cjs'));
 const mediaBackend = require(path.join(ROOT, 'main', 'media.cjs'));
 const updater = require(path.join(ROOT, 'main', 'updater.cjs'));
+const cookieVaultMod = require(path.join(ROOT, 'main', 'cookieVault.cjs'));
 
 test('bootGuard blocks inspect / remote debugging / NODE_OPTIONS injection', () => {
   assert.strictEqual(bootGuard({ argv: ['SanTian.exe'], execArgv: [], env: {} }).拒, false);
@@ -77,6 +78,11 @@ test('main/security.cjs enforces main window + file:// root origin on IPC', () =
     security.cleanGuestUserAgent('Mozilla/5.0 SanTian Canvas/1.0.0 Chrome/130.0.0.0 wuxian-huabu/1.0.0 Safari/537.36'),
     'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36'
   );
+  const hints = security.buildGuestClientHints('130.0.6723.191', 'win32');
+  assert.ok(hints.secChUa.includes('"Google Chrome";v="130"'));
+  assert.ok(hints.secChUaFullVersionList.includes('"Google Chrome";v="130.0.6723.191"'));
+  assert.strictEqual(hints.secChUaPlatform, '"Windows"');
+  assert.strictEqual(hints.acceptLanguage, 'zh-CN,zh;q=0.9,en;q=0.8');
 
   const handlers = {};
   const fakeIpc = {
@@ -520,6 +526,72 @@ test('AC.GenMention pure helpers parse @mentions, names, shots, marks, and strip
   });
   assert.strictEqual(marked, '@[陆伯山]【参考图1】 和 @小禾【参考图2】');
   assert.strictEqual(GM.stripMention(marked, '陆伯山'), ' 和 @小禾【参考图2】');
+});
+
+test('main/cookieVault.cjs multi-platform auth detection, normalization & encrypted snapshot persistence', () => {
+  assert.strictEqual(
+    cookieVaultMod.checkAuthCookies([{ name: 'sessionid', value: 'abc', domain: '.doubao.com' }], 'doubao').logged,
+    true
+  );
+  assert.strictEqual(
+    cookieVaultMod.checkAuthCookies([{ name: 'sessionid', value: 'abc', domain: '.doubao.com' }], 'gpt').logged,
+    false
+  );
+  assert.strictEqual(
+    cookieVaultMod.checkAuthCookies([{ name: '__Secure-next-auth.session-token', value: 'tok', domain: '.chatgpt.com' }], 'gpt').logged,
+    true
+  );
+  assert.strictEqual(
+    cookieVaultMod.checkAuthCookies([{ name: 'hatch_session', value: 'h1', domain: 'muse.ai' }], 'muse').logged,
+    true
+  );
+  assert.strictEqual(
+    cookieVaultMod.checkAuthCookies([{ name: 'sid_tt', value: 'd1', domain: '.dola.com' }], 'dola').logged,
+    true
+  );
+
+  const parsed = cookieVaultMod.parseCookieHeader('Cookie: a=1; Path=/; b=hello=world; SameSite=Lax', 'https://muse.ai/');
+  assert.deepStrictEqual(parsed.map((x) => [x.name, x.value, x.domain]), [
+    ['a', '1', 'muse.ai'],
+    ['b', 'hello=world', 'muse.ai']
+  ]);
+  assert.strictEqual(cookieVaultMod.formatCookieHeader(parsed, 'muse.ai'), 'a=1; b=hello=world');
+
+  const hostNorm = cookieVaultMod.normalizeCookieForSet({
+    name: '__Host-csrf', value: 'xyz', domain: 'chatgpt.com', path: '/api', secure: false, sameSite: 'none'
+  }, 'https://chatgpt.com/');
+  assert.strictEqual(hostNorm.secure, true);
+  assert.strictEqual(hostNorm.path, '/');
+  assert.strictEqual(hostNorm.sameSite, 'no_restriction');
+  assert.strictEqual('domain' in hostNorm, false);
+
+  const subNorm = cookieVaultMod.normalizeCookieForSet({
+    name: 'sessionid', value: 'v1', domain: '.doubao.com', path: '/', hostOnly: false, httpOnly: true, secure: true
+  }, 'https://www.doubao.com/');
+  assert.strictEqual(subNorm.domain, '.doubao.com');
+  assert.strictEqual(subNorm.httpOnly, true);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'santian-ckvault-'));
+  try {
+    const fakeSafe = {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => Buffer.from(String(s), 'utf8'),
+      decryptString: (b) => Buffer.from(b).toString('utf8')
+    };
+    const vault = cookieVaultMod.createCookieVault(tmp, fakeSafe);
+    const saveRes = vault.saveSnapshot('acc_test_1', 'gpt', [
+      { name: '__Secure-next-auth.session-token', value: 'secret-tok', domain: '.chatgpt.com', path: '/', secure: true, httpOnly: true }
+    ]);
+    assert.strictEqual(saveRes.ok, true);
+    assert.strictEqual(saveRes.encrypted, true);
+    const snap = vault.loadSnapshot('acc_test_1');
+    assert.ok(snap && snap.cookies.length === 1);
+    assert.strictEqual(snap.cookies[0].value, 'secret-tok');
+    assert.strictEqual(vault.deleteSnapshot('acc_test_1'), true);
+    assert.strictEqual(vault.loadSnapshot('acc_test_1'), null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 Promise.all(asyncTests.map(async (t) => {

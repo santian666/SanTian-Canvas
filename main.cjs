@@ -5,9 +5,11 @@ const {
   webContents, protocol, net, dialog, nativeImage, safeStorage
 } = require('electron');
 const fs = require('fs');
+const path = require('path');
 
 const { initConfig } = require('./main/config.cjs');
 const security = require('./main/security.cjs');
+const { createCookieVault } = require('./main/cookieVault.cjs');
 const { createProjectsStore, registerProjectsStoreIpc } = require('./main/projectsStore.cjs');
 const { extOfMime, createMediaManager } = require('./main/media.cjs');
 const { registerNetAndFilesIpc } = require('./main/netAndFiles.cjs');
@@ -29,6 +31,7 @@ protocol.registerSchemesAsPrivileged([{
 const windowMgr = createWindowManager({ app, BrowserWindow, config });
 const guards = security.createIpcGuards(ipcMain, windowMgr.mainWindows, __dirname, config.boot);
 const projectsStore = createProjectsStore(app.getPath('userData'));
+const cookieVault = createCookieVault(app.getPath('userData'), safeStorage, config.boot);
 const mediaMgr = createMediaManager({ app, net, shell, config });
 
 let guestService = null;
@@ -48,7 +51,7 @@ const { nodeMediaBytes } = registerNetAndFilesIpc({
 
 guestService = createGuestCdpService({
   app, BrowserWindow, session, webContents, clipboard, nativeImage,
-  config, security, mediaMgr, nodeMediaBytes,
+  config, security, cookieVault, mediaMgr, nodeMediaBytes,
   capHolding: captureService.capHolding,
   guards
 });
@@ -59,10 +62,22 @@ const updateService = createUpdateService({
   guards
 });
 
+const guestPreloadPath = path.join(__dirname, 'main', 'guestPreload.cjs');
+const guestSessions = new Set();
+
 app.on('web-contents-created', (event, wc) => {
   try {
     if (wc.session && wc.session !== session.defaultSession) {
-      security.hardenGuestSession(wc.session, config.boot);
+      guestSessions.add(wc.session);
+      const part = String(wc.session.partition || '');
+      const mPart = /^persist:doubao-(.+)$/i.exec(part);
+      const accountId = mPart ? mPart[1] : '';
+      security.hardenGuestSession(wc.session, config.boot, {
+        guestPreloadPath,
+        onCookiesChanged: (ses) => {
+          if (accountId) cookieVault.flushAndSnapshot(ses, accountId, '').catch(() => {});
+        }
+      });
       if (typeof wc.getUserAgent === 'function' && typeof wc.setUserAgent === 'function') {
         const cleanUa = security.cleanGuestUserAgent(wc.getUserAgent());
         if (cleanUa) wc.setUserAgent(cleanUa);
@@ -70,8 +85,41 @@ app.on('web-contents-created', (event, wc) => {
       wc.on('will-navigate', (e, url) => {
         if (/installer|\.exe(\?|$)|ugapk|apk\.cn|down\.load/i.test(String(url))) e.preventDefault();
       });
+      if (typeof wc.setWindowOpenHandler === 'function') {
+        wc.setWindowOpenHandler((details) => {
+          const u = String((details && details.url) || '');
+          if (!/^https?:/i.test(u) || /installer|\.exe(\?|$)|ugapk|apk\.cn|down\.load/i.test(u)) {
+            return { action: 'deny' };
+          }
+          return {
+            action: 'allow',
+            overrideBrowserWindowOptions: {
+              width: 540,
+              height: 700,
+              autoHideMenuBar: true,
+              title: '账号登录',
+              webPreferences: {
+                session: wc.session,
+                sandbox: true,
+                contextIsolation: true,
+                nodeIntegration: false
+              }
+            }
+          };
+        });
+      }
     }
   } catch (e) { void e; }
+});
+
+app.on('before-quit', () => {
+  guestSessions.forEach((ses) => {
+    try {
+      if (ses && ses.cookies && typeof ses.cookies.flushStore === 'function') {
+        ses.cookies.flushStore().catch(() => {});
+      }
+    } catch (e) { void e; }
+  });
 });
 
 let startedUp = false;

@@ -206,8 +206,13 @@
       }
       case 'del':
         if (!confirm('删除这个账号？')) return;
+        dropGuest(id);
+        delete pageOut[id]; delete pageRaw[id]; delete wmLast[id];
+        if (window.desktop && window.desktop.clearAccountCookies) {
+          Promise.resolve(window.desktop.clearAccountCookies(id)).catch(function () { void 0; });
+        }
         AC.Accounts.remove(id);
-        if (selected === id) selected = null;
+        if (selected === id) { selected = null; mountedFor = null; }
         if (renaming === id) renaming = null;
         if (editing && editing.id === id) editing = null;
         if (!selected && !editing) closeDrawer();
@@ -329,7 +334,21 @@
     if (!isNew) AC.Accounts.update(acc.id, acc);
     else selected = AC.Accounts.add(acc).id;
     editing = null;
-    app.ui.toast('账号已保存');
+    var ckStr = String(v.cookie || '').trim();
+    var d = AC.desktopApi();
+    var applyCk = (ckStr && d && d.setAccountCookies && (AC.ai.PROVIDERS[acc.provider] || {}).web)
+      ? Promise.resolve(d.setAccountCookies(acc.id, ckStr, acc.loginUrl, acc.provider)).catch(function () { return null; })
+      : Promise.resolve(null);
+    applyCk.then(function (ckRes) {
+      if (ckRes && ckRes.applied > 0) {
+        delete pageOut[acc.id]; delete pageRaw[acc.id]; delete wmLast[acc.id];
+        dropGuest(acc.id); mountedFor = null;
+        app.ui.toast('账号已保存，并写入 ' + ckRes.applied + ' 条 Cookie');
+      } else {
+        app.ui.toast('账号已保存');
+      }
+      if (drawerOpen && selected === acc.id) render(true);
+    });
     /* 新建的网页账号直接把登录窗挂出来：省掉"保存 → 再点一次名字"这一步 */
     if (isNew && (AC.ai.PROVIDERS[acc.provider] || {}).web) { render(); return; }
     closeDrawer();
@@ -338,8 +357,10 @@
 
   function doExport() {
     if (!confirm('导出的文件里包含 API Key 和 Cookie，别发给别人。确定导出？')) return;
-    AC.Accounts.exportFile();
-    app.ui.toast('已导出账号文件');
+    Promise.resolve(AC.Accounts.exportFile()).then(function (r) {
+      var n = (r && r.withCookies) || 0;
+      app.ui.toast(n ? '已导出账号文件（含 ' + n + ' 个网页账号完整 CK）' : '已导出账号文件');
+    });
   }
 
   function doImport() {
@@ -350,7 +371,8 @@
       if (!input.files[0]) return;
       AC.Accounts.importFile(input.files[0]).then(function (r) {
         if (r.error) { app.ui.toast('导入失败：' + r.error, 1); return; }
-        app.ui.toast('导入了 ' + r.added + ' 个账号');
+        var msg = '导入了 ' + r.added + ' 个账号' + (r.cookiesRestored ? '（已还原 ' + r.cookiesRestored + ' 个账号登录 CK）' : '');
+        app.ui.toast(msg);
         render();
       });
     };
@@ -406,14 +428,14 @@
   var LOGIN_PROBE = '(function(){function flat(el){var s=String(el.textContent||"").replace(/\\s+/g,"");' +
     'if(!s){s=String(el.getAttribute("aria-label")||el.getAttribute("title")||el.getAttribute("alt")||"").replace(/\\s+/g,"");}' +
     'return s;}' +
-    'var NEG=/^(登录|立即登录|手机号登录|扫码登录|验证码登录|注册|登录\\/注册|注册\\/登录|登录抖音|登录后查看|请先登录)$/;' +
-    'var POS=/^(归档对话|新建对话|我的空间|用量|算力|会员|历史对话)$/;' +
+    'var NEG=/^(登录|立即登录|手机号登录|扫码登录|验证码登录|注册|免费注册|登录\\/注册|注册\\/登录|登录或注册|登录抖音|登录后查看|请先登录|Login|Signin|Signup)$/i;' +
+    'var POS=/^(归档对话|新建对话|我的空间|用量|算力|会员|历史对话|Newchat)$/i;' +
     'var bd=document.body||document.documentElement;' +
     'var laid=!!(bd&&bd.getBoundingClientRect&&bd.getBoundingClientRect().width>2);' +
     'var all=document.querySelectorAll("button,[role=button],a,div,span"),out=0,inn=0,box=0,lab=[];' +
     'for(var i=0;i<all.length;i++){var el=all[i],r=el.getBoundingClientRect();' +
     'if(laid&&(r.width<2||r.height<2))continue;' +
-    'var s=flat(el);if(!s||s.length>10)continue;' +
+    'var s=flat(el);if(!s||s.length>20)continue;' +
     'if(NEG.test(s)){out++;if(lab.indexOf(s)<0)lab.push(s);}' +
     'else if(POS.test(s))inn++;}' +
     'if(document.querySelector("div.tiptap.ProseMirror,.ProseMirror,[contenteditable=true],textarea"))box++;' +
@@ -1119,9 +1141,15 @@
     w.setAttribute('webpreferences', 'backgroundThrottling=false');
     w.style.width = PARK_W + 'px';
     w.style.height = PARK_H + 'px';
-    w.src = a.loginUrl || ((AC.ai.PROVIDERS[a.provider] || {}).login) || 'https://www.doubao.com/';
+    var targetUrl = a.loginUrl || ((AC.ai.PROVIDERS[a.provider] || {}).login) || 'https://www.doubao.com/';
     host.appendChild(w);
     guests[a.id] = w; parkedFor = a.id; keepGuest(a.id);
+    var goPrewarm = function () { if (w.parentNode && !w.src) w.src = targetUrl; };
+    if (window.desktop && window.desktop.restoreAccountCookies) {
+      Promise.resolve(window.desktop.restoreAccountCookies(a.id, a.provider)).then(goPrewarm, goPrewarm);
+    } else {
+      goPrewarm();
+    }
     if (AC.bt) AC.bt('账号页:预热挂上 ' + (a.name || a.id));
     return true;
   }
@@ -1169,18 +1197,24 @@
       就再也没人刷新登录态 —— 他 2026-10-22 01:58 那份 03 就是这么一直挂着绿色「登录」的。
       判据：先问那一页（挂着「登录」那颗 = 一律算没登录），问不到页才退回 cookie 那一份 ——
       而 cookie 那一条只有豆包有话说（见下面），别家问不到就**保持原样**，不许写成未登录。 */
+  var lastVaultSync = {};
+
   function refreshLogin(a) {
     var d = AC.desktopApi();
     var acc = AC.Accounts.byId(a.id) || a;
     if (!acc || !d || !d.accountLoggedIn) return Promise.resolve(null);
     return Promise.resolve(probePage(acc)).then(function (pg) {
-      /* ⚠ 豆包那一条 cookie 判据只查 `DOUBAO_HOST` 下豆包那几个名（sessionid / sid_tt / n_mvt …），
-         对别家它不是"这人没登录"，是**没话说**。旧写法一律拿它兜底，于是重开软件后抽屉停在别家那一页、
-         这一家既没页可问也没在本会话里量过 → `!!false` 写成未登录，把上一轮页亲眼量到的「登录」抹掉了
-         （他 11-01 17:5x 第三次点的就是这个）。没话说就回 null → 判据那一方保持原样。 */
-      var 问cookie = acc.provider === 'doubao' ? d.accountLoggedIn(acc.id) : Promise.resolve(null);
+      var isWeb = !!(AC.ai.PROVIDERS[acc.provider] || {}).web;
+      var 问cookie = isWeb ? d.accountLoggedIn(acc.id, acc.provider) : Promise.resolve(null);
       return 问cookie.then(function (r) {
         var now = loginVerdict(r == null ? null : !!(r && r.logged), pg, pageRaw[acc.id]);
+        if (now === true && d.flushAccountCookies) {
+          var t = Date.now();
+          if (t - (lastVaultSync[acc.id] || 0) > 30000) {
+            lastVaultSync[acc.id] = t;
+            Promise.resolve(d.flushAccountCookies(acc.id, acc.provider)).catch(function () { void 0; });
+          }
+        }
         if (now == null) return acc.logged == null ? null : acc.logged;   /* 谁都没说话：那一格不动 */
         if (acc.logged !== now) {
           AC.Accounts.update(acc.id, { logged: now });
@@ -1294,8 +1328,13 @@
       w.setAttribute('webpreferences', 'backgroundThrottling=false');
       var apply = 贴住(host, box, w);
       guests[a.id] = w; keepGuest(a.id);
-      w.src = url;
       host.appendChild(w);
+      var goMount = function () { if (w.parentNode && !w.src) w.src = url; };
+      if (window.desktop && window.desktop.restoreAccountCookies) {
+        Promise.resolve(window.desktop.restoreAccountCookies(a.id, a.provider)).then(goMount, goMount);
+      } else {
+        goMount();
+      }
       /* 号一到手就报给主进程：从此注入/抓包/跳对话只认这一扇（几扇同时活着时必须认死号，见 reportMounted） */
       w.addEventListener('did-attach', function () { reportMounted(w); });
       /* 那块"正在打开"的水牌必须排在 webview **后面**：绝对定位 + 后插入 = 画在页面上面，第一帧一到就摘。 */
@@ -1304,9 +1343,17 @@
       w.addEventListener('did-stop-loading', function () {
         hintOff();
         scheduleMuseStuckCheck(w, a);
+        try {
+          var curUrl = (w.getURL && w.getURL()) || '';
+          if (/region-restricted/i.test(curUrl) && !w.__regionWarned) {
+            w.__regionWarned = true;
+            app.ui.toast(a.name + ' 当前代理地区受限（region-restricted），请切换代理节点后点右上角「刷新」', 1);
+          }
+        } catch (e) { void e; }
       });
       w.addEventListener('did-start-loading', function () {
         w.__museStuckWarned = false;
+        w.__regionWarned = false;
         if (w.__museStuckTimer) { clearTimeout(w.__museStuckTimer); w.__museStuckTimer = 0; }
       });
       w.addEventListener('did-fail-load', function (e) {

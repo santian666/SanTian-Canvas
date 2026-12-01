@@ -1850,32 +1850,79 @@
       return ((PROVIDERS[provider] || {}).label || '账号') + '-' + ((n < 10 ? '0' : '') + n);
     },
 
-    /** 导出成 JSON 文件（含 Key / CK，属于敏感数据，落盘前提示一次） */
+    /** 导出成 JSON 文件（含 Key / CK，桌面版自动从各账号独立分区提取最新完整 Cookie，落盘前提示一次） */
     exportFile: function () {
       var o = this.load();
-      var payload = { kind: 'canvas.accounts', version: 1, exportedAt: new Date().toISOString(), list: o.list, activeId: o.activeId };
-      AC.download('画布账号管理器-' + new Date().toISOString().slice(0, 10) + '.json',
-        new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+      var d = AC.desktopApi();
+      var list = (o.list || []).map(function (a) {
+        var copy = {};
+        if (a) for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) copy[k] = a[k];
+        return copy;
+      });
+      var tasks = list.map(function (item) {
+        if (!item || !d || !d.accountCookies || !(PROVIDERS[item.provider] || {}).web) {
+          return Promise.resolve(false);
+        }
+        return Promise.resolve(d.accountCookies(item.id, item.provider)).then(function (res) {
+          if (res && Array.isArray(res.cookies) && res.cookies.length) {
+            item.cookies = res.cookies;
+            if (res.cookieHeader) item.cookieHeader = res.cookieHeader;
+            if (!item.cookie && res.cookieHeader) item.cookie = res.cookieHeader;
+            return true;
+          }
+          return false;
+        }, function () { return false; });
+      });
+      return Promise.all(tasks).then(function (flags) {
+        var withCookies = flags.filter(Boolean).length;
+        var payload = {
+          kind: 'canvas.accounts',
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          list: list,
+          activeId: o.activeId
+        };
+        AC.download('画布账号管理器-' + new Date().toISOString().slice(0, 10) + '.json',
+          new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+        return { count: list.length, withCookies: withCookies };
+      });
     },
 
     importFile: function (file) {
       var self = this;
+      var d = AC.desktopApi();
       return AC.readFileAsText(file).then(function (text) {
         var j;
         try { j = JSON.parse(text); } catch (e) { return { error: '文件不是合法 JSON' }; }
         var list = Array.isArray(j) ? j : j.list;
         if (!list || !list.length) return { error: '文件里没有账号' };
-        var o = self.load(), added = 0;
-        list.forEach(function (a) {
-          if (!a || !a.name) return;
+        var o = self.load(), added = 0, restoreTasks = [];
+        list.forEach(function (raw) {
+          if (!raw || !raw.name) return;
+          var a = {};
+          for (var k in raw) if (Object.prototype.hasOwnProperty.call(raw, k)) a[k] = raw[k];
           a.id = AC.uid('acc');
           a.enabled = a.enabled !== false;
+          var ckPayload = (Array.isArray(a.cookies) && a.cookies.length)
+            ? a.cookies
+            : (String(a.cookie || a.cookieHeader || '').trim() || null);
+          delete a.cookies;
           o.list.push(a);
           added += 1;
+          if (ckPayload && d && d.setAccountCookies && (PROVIDERS[a.provider] || {}).web) {
+            restoreTasks.push(
+              Promise.resolve(d.setAccountCookies(a.id, ckPayload, a.loginUrl, a.provider)).then(function (r) {
+                return (r && r.applied > 0) ? 1 : 0;
+              }, function () { return 0; })
+            );
+          }
         });
         if (!o.activeId && o.list.length) o.activeId = o.list[0].id;
         self.save();
-        return { added: added };
+        return Promise.all(restoreTasks).then(function (counts) {
+          var cookiesRestored = counts.reduce(function (s, n) { return s + n; }, 0);
+          return { added: added, cookiesRestored: cookiesRestored };
+        });
       });
     }
   };

@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const cookieVaultMod = require('./cookieVault.cjs');
 
 const WEB_GUEST_HOSTS = [/doubao\./i, /dola\./i, /chatgpt\./i, /oai\.singapore/i];
 const NO_GUEST = '没找到网页窗口：先在左边「账号管理器」点开一张卡（豆包 / DOLA / GPT / Muse），等页面加载出来';
@@ -15,7 +16,7 @@ function bounded(p, ms, what) {
 
 function createGuestCdpService({
   app, BrowserWindow, session, webContents, clipboard, nativeImage,
-  config, security, mediaMgr, nodeMediaBytes, capHolding, guards
+  config, security, cookieVault, mediaMgr, nodeMediaBytes, capHolding, guards
 }) {
   let mountedGuestId = 0;
   let mountedPart = '';
@@ -70,12 +71,10 @@ function createGuestCdpService({
     return 1;
   });
 
-  guards.handleMain('desktop:accountLoggedIn', async (event, id) => {
+  guards.handleMain('desktop:accountLoggedIn', async (event, id, provider) => {
     const ses = session.fromPartition(security.accountPartition(id));
-    const cs = await ses.cookies.get({ url: config.DOUBAO_HOST });
-    const names = cs.map((c) => String(c.name).toLowerCase());
-    const key = ['sessionid', 'sid_tt', 'uid_tt', 'n_mvt', 'passport_auth_status', 'bd_sso'];
-    return { logged: names.some((n) => key.some((k) => n.indexOf(k) >= 0)), count: names.length };
+    const cs = await ses.cookies.get({});
+    return cookieVaultMod.checkAuthCookies(cs, provider || 'doubao');
   });
 
   guards.handleMain('desktop:runInAccount', async (event, id, script, navUrl, hardMs) => {
@@ -98,16 +97,43 @@ function createGuestCdpService({
     }
   });
 
-  guards.handleMain('desktop:accountCookies', async (event, id) => {
+  guards.handleMain('desktop:accountCookies', async (event, id, provider) => {
     const ses = session.fromPartition(security.accountPartition(id));
-    const cookies = await ses.cookies.get({ url: config.DOUBAO_HOST });
-    return { partition: security.accountPartition(id), cookies };
+    const res = cookieVault
+      ? await cookieVault.exportAccountCookies(ses, provider || 'doubao')
+      : { cookies: cookieVaultMod.serializeCookies(await ses.cookies.get({})), cookieHeader: '', count: 0 };
+    return {
+      partition: security.accountPartition(id),
+      provider: provider || 'doubao',
+      cookies: res.cookies,
+      cookieHeader: res.cookieHeader,
+      count: res.count || res.cookies.length
+    };
+  });
+
+  guards.handleMain('desktop:setAccountCookies', async (event, id, cookies, defaultUrl, provider) => {
+    const ses = session.fromPartition(security.accountPartition(id));
+    if (!cookieVault) return { ok: false, applied: 0, skipped: 0, total: 0 };
+    return cookieVault.importAccountCookies(ses, cookies, defaultUrl, provider, id);
+  });
+
+  guards.handleMain('desktop:flushAccountCookies', async (event, id, provider) => {
+    const ses = session.fromPartition(security.accountPartition(id));
+    if (!cookieVault) return { ok: false, count: 0 };
+    return cookieVault.flushAndSnapshot(ses, id, provider);
+  });
+
+  guards.handleMain('desktop:restoreAccountCookies', async (event, id, provider) => {
+    const ses = session.fromPartition(security.accountPartition(id));
+    if (!cookieVault) return { restored: false, count: 0 };
+    return cookieVault.restoreSnapshotIfEmpty(ses, id, provider);
   });
 
   guards.handleMain('desktop:clearAccountCookies', async (event, id) => {
     const ses = session.fromPartition(security.accountPartition(id));
     if (typeof ses.clearStorageData === 'function') await ses.clearStorageData();
     if (typeof ses.clearCache === 'function') await ses.clearCache();
+    if (cookieVault && typeof cookieVault.deleteSnapshot === 'function') cookieVault.deleteSnapshot(id);
     return true;
   });
 
