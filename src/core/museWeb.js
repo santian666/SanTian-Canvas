@@ -175,6 +175,33 @@
     });
   }
 
+  function 补取远端(items) {
+    var api = AC.desktopApi && AC.desktopApi();
+    return Promise.all((items || []).map(function (o) {
+      if (!o || o.src || !o.needHostFetch || !o.remoteUrl) return Promise.resolve(o);
+      if (o.kind === 'video') {
+        if (AC.webGen && AC.webGen.saveVideo) {
+          return AC.webGen.saveVideo(o.remoteUrl).then(function (r) {
+            return Object.assign({}, o, { src: (r && r.src) || o.remoteUrl, temp: !!(r && r.temp) });
+          }, function () {
+            return Object.assign({}, o, { src: o.remoteUrl, temp: true });
+          });
+        }
+        return Promise.resolve(Object.assign({}, o, { src: o.remoteUrl, temp: true }));
+      }
+      if (api && api.fetchAsDataUrl) {
+        return Promise.resolve(api.fetchAsDataUrl(o.remoteUrl)).then(function (durl) {
+          var t = String(durl || '');
+          if (t.indexOf('data:') === 0) return Object.assign({}, o, { src: t, temp: false });
+          return Object.assign({}, o, { src: o.remoteUrl, temp: true });
+        }, function () {
+          return Object.assign({}, o, { src: o.remoteUrl, temp: true });
+        });
+      }
+      return Promise.resolve(Object.assign({}, o, { src: o.remoteUrl, temp: true }));
+    }));
+  }
+
   /* 往这一张 Muse 卡那一页打一枪，**把信封拆掉再交出去**：主进程那边回的是
      {ok, result, 停在} / {error: '这一张卡的页面还没挂出来…'}，页面里那段函数的返回值在 result 里。
      拆在这一层，上面几步就都只写页面那一份形状，不用每一处各拆一次（拆漏一处就是"永远等不到框"）。
@@ -857,16 +884,18 @@
                 等了ms: c.等了ms, 门牌: c.门牌 || '', url: c.url || '',
                 现场: { 捞: c }, 步点: steps, 渠道名: 'Muse' };
             }
-            var srcs = c.items.map(function (o) {
-              return { src: o.src, video: o.kind === 'video' || undefined, temp: false,
-                原始blob: o.url, w: o.w, h: o.h, 字节: o.size, 类型: o.类型 || '' };
+            return 补取远端(c.items).then(function (fetchedItems) {
+              var srcs = fetchedItems.map(function (o) {
+                return { src: o.src, video: o.kind === 'video' || undefined, temp: !!o.temp,
+                  原始blob: o.url, w: o.w, h: o.h, 字节: o.size, 类型: o.类型 || '' };
+              });
+              AC.museWeb.last = { at: new Date().toISOString(), 门牌: c.门牌, url: c.url, 几条: srcs.length,
+                判据: c.判据, 捞: true, 锚见过: c.锚见过, 页上看到: c.页上看到 };
+              AC.museWeb.lastSteps = steps;
+              return { ok: true, kind: kind, srcs: srcs, imgs: srcs.length, waited: c.等了ms,
+                hit: '手工回传（去那条对话取的）', 门牌: c.门牌, url: c.url, 渠道名: 'Muse', countWant: 1,
+                页上看到: c.页上看到, 读字节失败: c.errs || null, 步点: steps };
             });
-            AC.museWeb.last = { at: new Date().toISOString(), 门牌: c.门牌, url: c.url, 几条: srcs.length,
-              判据: c.判据, 捞: true, 锚见过: c.锚见过, 页上看到: c.页上看到 };
-            AC.museWeb.lastSteps = steps;
-            return { ok: true, kind: kind, srcs: srcs, imgs: srcs.length, waited: c.等了ms,
-              hit: '手工回传（去那条对话取的）', 门牌: c.门牌, url: c.url, 渠道名: 'Muse', countWant: 1,
-              页上看到: c.页上看到, 读字节失败: c.errs || null, 步点: steps };
           });
         });
       }}, tell);
@@ -1212,22 +1241,24 @@
               门牌: c.门牌 || '', url: c.url || '',
               hit: c.判据 || null, 轮跳: null };
           }
-          var srcs = c.items.map(function (o) {
-            return { src: o.src, video: o.kind === 'video' || undefined, temp: false,
-              原始blob: o.url, w: o.w, h: o.h, 字节: o.size, 类型: o.类型 || '' };
+          return 补取远端(c.items).then(function (fetchedItems) {
+            var srcs = fetchedItems.map(function (o) {
+              return { src: o.src, video: o.kind === 'video' || undefined, temp: !!o.temp,
+                原始blob: o.url, w: o.w, h: o.h, 字节: o.size, 类型: o.类型 || '' };
+            });
+            AC.museWeb.last = { at: new Date().toISOString(), 门牌: c.门牌, url: c.url,
+              几条: srcs.length, 页上看到: c.页上看到, 底子: 交.base.length, 判据: c.判据,
+              换成PNG: c.换成PNG || 0, 没换成: c.没换成 || null,
+              /* 参考图那一道内容闸的账（现场里看得见"挡了几张、最像到几成"，门槛定错就靠这两格） */
+              挡掉的参考图: c.挡掉的参考图 || 0, 被内容挡住的: c.被内容挡住的 || null,
+              本机算了几条参考指纹: 交.参指纹.length,
+              errs: c.errs || null, 提交: 交.sub };
+            AC.museWeb.lastSteps = steps;
+            return { ok: true, kind: kind, srcs: srcs, imgs: srcs.length, waited: c.等了ms,
+              hit: c.判据, 门牌: c.门牌, url: c.url, 渠道名: 'Muse', countWant: g.count || 1,
+              换成PNG: c.换成PNG || 0, 没换成: c.没换成 || null,
+              pasted: 交.参, 步点: steps, 页上看到: c.页上看到, 读字节失败: c.errs || null };
           });
-          AC.museWeb.last = { at: new Date().toISOString(), 门牌: c.门牌, url: c.url,
-            几条: srcs.length, 页上看到: c.页上看到, 底子: 交.base.length, 判据: c.判据,
-            换成PNG: c.换成PNG || 0, 没换成: c.没换成 || null,
-            /* 参考图那一道内容闸的账（现场里看得见"挡了几张、最像到几成"，门槛定错就靠这两格） */
-            挡掉的参考图: c.挡掉的参考图 || 0, 被内容挡住的: c.被内容挡住的 || null,
-            本机算了几条参考指纹: 交.参指纹.length,
-            errs: c.errs || null, 提交: 交.sub };
-          AC.museWeb.lastSteps = steps;
-          return { ok: true, kind: kind, srcs: srcs, imgs: srcs.length, waited: c.等了ms,
-            hit: c.判据, 门牌: c.门牌, url: c.url, 渠道名: 'Muse', countWant: g.count || 1,
-            换成PNG: c.换成PNG || 0, 没换成: c.没换成 || null,
-            pasted: 交.参, 步点: steps, 页上看到: c.页上看到, 读字节失败: c.errs || null };
         });
       });
     }

@@ -1,6 +1,7 @@
 'use strict';
 
-const CAP_IDLE_MS = 8 * 60000;
+const CAP_IDLE_MS = 25 * 60000;
+const MAX_WS_FRAMES = 120;
 
 function createCaptureService({ guards, getGuestService }) {
   const caps = new Map();
@@ -61,10 +62,15 @@ function createCaptureService({ guards, getGuestService }) {
     c.offBy = '';
     c.wc = wc;
     c.reqs = new Map();
+    let wsSeq = 0;
+    const wsKeys = [];
     c.onMsg = function (event, method, params) {
       if (method === 'Network.requestWillBeSent') {
         const r = params.request;
-        if (r.method === 'GET' && !/upload|signed/i.test(r.url)) return;
+        if (r.method === 'GET') {
+          if (/\.(?:js|css|png|jpe?g|webp|gif|svg|woff2?|ttf|ico)(\?|$)/i.test(r.url)) return;
+          if (!/upload|signed|im\/chain|im\/message|im\/conversation|samantha|completion|video|play|task|poll|result|alice/i.test(r.url)) return;
+        }
         touchCapture(c);
         c.reqs.set(params.requestId, {
           id: params.requestId, url: r.url, method: r.method, type: params.type,
@@ -74,6 +80,31 @@ function createCaptureService({ guards, getGuestService }) {
       } else if (method === 'Network.responseReceived') {
         const rec = c.reqs.get(params.requestId);
         if (rec) { rec.status = params.response.status; rec.mimeType = params.response.mimeType; }
+      } else if (method === 'Network.webSocketFrameReceived') {
+        const resp = params && params.response;
+        if (!resp || typeof resp.payloadData !== 'string') return;
+        let text = '';
+        try {
+          if (resp.opcode === 2) {
+            text = Buffer.from(resp.payloadData, 'base64').toString('utf8');
+          } else {
+            text = resp.payloadData;
+          }
+        } catch (e) {
+          text = '';
+        }
+        if (!text || !/https?:\/\/|你的视频生成好了|视频已生成|视频生成完成|conversation_?id|mime_type=video|play_url|video_url/i.test(text)) return;
+        touchCapture(c);
+        const id = 'ws-' + (++wsSeq);
+        wsKeys.push(id);
+        while (wsKeys.length > MAX_WS_FRAMES) {
+          const oldKey = wsKeys.shift();
+          c.reqs.delete(oldKey);
+        }
+        c.reqs.set(id, {
+          id, url: 'ws://push', method: 'WS', type: 'WebSocket',
+          t: Date.now(), postData: '', body: text.slice(0, 120000)
+        });
       }
     };
     wc.debugger.on('message', c.onMsg);

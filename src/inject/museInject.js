@@ -34,8 +34,7 @@
       门牌路径: 组('门牌路径', ['/thread/']),
       聊天钮名: 组('聊天钮名', ['打开聊天', '聊天']),
       新对话钮名: 组('新对话钮名', ['新旁聊', '新建对话']),
-      旁聊行名: 组('旁聊行名', ['旁聊']),
-      文件框: 组('文件框', ['input[type=file]'])
+      旁聊行名: 组('旁聊行名', ['旁聊'])
     };
   }
 
@@ -113,7 +112,7 @@
     [].slice.call(document.querySelectorAll('video')).forEach(function (v) {
       var ss = [v.currentSrc, v.src];
       [].slice.call(v.querySelectorAll('source')).forEach(function (x) { ss.push(x.src); });
-      ss.forEach(function (s) { if (s && s.indexOf('blob:') === 0) out[s] = 1; });
+      ss.forEach(function (s) { if (s && (s.indexOf('blob:') === 0 || /^https?:\/\//i.test(s))) out[s] = 1; });
     });
     return Object.keys(out);
   }
@@ -518,7 +517,7 @@
         var w = e.naturalWidth || 0, h = e.naturalHeight || 0;
         if (w < 边 || h < 边) return;
         var r = e.getBoundingClientRect ? e.getBoundingClientRect() : { width: 0, height: 0, top: 0, left: 0 };
-        if ((r.width || 0) < 200 || (r.height || 0) < 120) return;
+        if (Math.max(r.width || 0, r.height || 0) < 180 || Math.min(r.width || 0, r.height || 0) < 90) return;
         out.push({ url: s, kind: 'image', w: w, h: h, cls: String(e.className || ''),
           屏宽: Math.round(r.width || 0), 屏高: Math.round(r.height || 0),
           顶: Math.round(r.top || 0), 左: Math.round(r.left || 0),
@@ -534,7 +533,7 @@
         if (锚 && !在锚后(锚, e)) return;
         if (!是捞 && base[u]) return;
         var r = e.getBoundingClientRect ? e.getBoundingClientRect() : { width: 0, height: 0, top: 0, left: 0 };
-        if ((r.width || 0) < 200 || (r.height || 0) < 120) return;
+        if (Math.max(r.width || 0, r.height || 0) < 180 || Math.min(r.width || 0, r.height || 0) < 90) return;
         out.push({ url: u, kind: 'image', w: Math.round(r.width || 0), h: Math.round(r.height || 0),
           cls: '背景图', 屏宽: Math.round(r.width || 0), 屏高: Math.round(r.height || 0),
           顶: Math.round(r.top || 0), 左: Math.round(r.left || 0), 像成图: 1 });
@@ -574,7 +573,8 @@
       var 全 = [];
       [].slice.call(document.querySelectorAll('img')).forEach(function (e) {
         var s = String(e.currentSrc || e.src || '');
-        if (s.indexOf('blob:') !== 0) return;
+        var isImgClass = 成类.some(function (k) { return String(e.className || '').indexOf(k) >= 0; }) ? 1 : 0;
+        if (!(s.indexOf('blob:') === 0 || (isImgClass && /^https?:\/\//i.test(s)))) return;
         if (!是捞 && base[s]) return;
         if (是捞 && !在锚后(锚, e)) return;
         var w = e.naturalWidth || 0, h = e.naturalHeight || 0;
@@ -585,13 +585,15 @@
         全.push({ url: s, kind: 'image', w: w, h: h, cls: String(e.className || ''),
           屏宽: Math.round(ir.width || 0), 屏高: Math.round(ir.height || 0),
           顶: Math.round(ir.top || 0), 左: Math.round(ir.left || 0),
-          像成图: 成类.some(function (k) { return String(e.className || '').indexOf(k) >= 0; }) ? 1 : 0 });
+          像成图: isImgClass });
       });
       [].slice.call(document.querySelectorAll('video')).forEach(function (v) {
         var ss = [v.currentSrc, v.src];
         [].slice.call(v.querySelectorAll('source')).forEach(function (x) { ss.push(x.src); });
         var u = '';
-        ss.forEach(function (s) { if (!u && s && s.indexOf('blob:') === 0 && (是捞 || !base[s])) u = s; });
+        ss.forEach(function (s) {
+          if (!u && s && (s.indexOf('blob:') === 0 || /^https?:\/\//i.test(s)) && (是捞 || !base[s])) u = s;
+        });
         if (!u) return;
         if (是捞 && !在锚后(锚, v)) return;
         var r = v.getBoundingClientRect ? v.getBoundingClientRect() : { width: 0, height: 0 };
@@ -601,15 +603,14 @@
       });
       /* 三道闸，一道都不许省：
          ① 真像素 ≥ 成果最小边（配方，默认 300）：右栏历史缩略图那种小图先挡掉；
-         ② 视频还要**屏幕上看得见的那一圈也 ≥200**：顶栏那枚会动的头像是 480×480 的真视频、
-            屏上只画 128×128（他 22:33 那份导出里两条 <video> 的 rect 就是 [754,70,128,128] 和
-            [327,12,56,56]）—— 只看真像素挡不住它，23:18 那一单就是这么错的；
+         ② 视频还要**屏幕上看得见的那一圈够大**：顶栏那枚会动的头像是 480×480 的真视频、
+            屏上只画 128×128 / 56×56 —— 按长短边放行 9:16 竖屏/16:9 横屏视频，同时继续挡掉 128×128 头像；
          ③ 图片必须带成图那一类（见上面那段：00:25 那一单回传的是参考图）。 */
       挡住的 = [];
       var out = 全.filter(function (o) {
         var 挡 = (o.w < 边 || o.h < 边) ? '真像素只有 ' + o.w + '×' + o.h
           : (o.kind === 'image' && !o.像成图) ? '没带成图那一类（class=' + (o.cls ? o.cls.slice(0, 46) : '空') + '）'
-            : (o.kind === 'video' && (o.屏宽 < 200 || o.屏高 < 200)) ? '屏上只画 ' + o.屏宽 + '×' + o.屏高
+            : (o.kind === 'video' && (Math.max(o.屏宽, o.屏高) < 180 || Math.min(o.屏宽, o.屏高) < 90 || (o.屏宽 <= 140 && o.屏高 <= 140))) ? '屏上只画 ' + o.屏宽 + '×' + o.屏高
               : '';
         if (挡) 挡住的.push(o.kind + ' ' + o.w + '×' + o.h + '：' + 挡);
         return !挡;
@@ -665,7 +666,7 @@
       };
       if (s.indexOf('blob:') === 0 || s.indexOf('data:') === 0) return 直();
       return 直().then(null, function (e1) {
-        var api = AC.desktopApi && AC.desktopApi();
+        var api = (typeof AC !== 'undefined' && AC && AC.desktopApi) ? AC.desktopApi() : null;
         if (!api || !api.fetchAsDataUrl) throw e1;
         return Promise.resolve(api.fetchAsDataUrl(s)).then(function (durl) {
           var t = String(durl || '');
@@ -695,7 +696,12 @@
             return { src: 原.src, size: 原.size, 原类型: b.type, 没换: 改.没换 || '换 PNG 没成' };
           });
         });
-      }, function (e) { return { error: '取不到字节：' + ((e && e.message) || e) }; });
+      }, function (e) {
+        if (/^https?:\/\//i.test(String(u || ''))) {
+          return { needHostFetch: true, remoteUrl: String(u), error: '页内跨域：' + ((e && e.message) || e) };
+        }
+        return { error: '取不到字节：' + ((e && e.message) || e) };
+      });
     }
 
     return new Promise(function (done) {
@@ -761,13 +767,15 @@
           if (!挑.留.length) return null;
           var 大头 = 挑.留[0];
           return 读回来(大头.url).then(function (r) {
-            return r && r.src ? { src: r.src, url: 大头.url, kind: 'image', w: 大头.w, h: 大头.h, size: r.size,
+            return r && (r.src || r.needHostFetch) ? { src: r.src || '', url: 大头.url,
+                remoteUrl: r.remoteUrl || '', needHostFetch: !!r.needHostFetch,
+                kind: 'image', w: 大头.w, h: 大头.h, size: r.size || 0,
                 屏上: 大头.顶 + ',' + 大头.左 + ' ' + 大头.屏宽 + '×' + 大头.屏高,
                 类型: r.换成 || (r.没换 ? r.原类型 : ''), 换成PNG: r.换成 || '', 没换: r.没换 || '' }
               : null;
           });
         }).then(function (一件) {
-          if (一件 && 一件.src) {
+          if (一件 && (一件.src || 一件.needHostFetch)) {
             if (气泡) {
               气泡.见大图 = true;
               气泡.预览 = 一件.w + '×' + 一件.h;
@@ -860,14 +868,16 @@
             if (!挑.留.length) { 眼++; setTimeout(tick, 600); return; }   /* 一眼看去全是我们自己送进去的 */
             Promise.all(挑.留.slice(0, (opt && opt.count) || 8).map(function (o) {
               return 读回来(o.url).then(function (r) {
-                return r && r.src ? { src: r.src, url: o.url, kind: o.kind, w: o.w, h: o.h, size: r.size,
+                return r && (r.src || r.needHostFetch) ? { src: r.src || '', url: o.url,
+                    remoteUrl: r.remoteUrl || '', needHostFetch: !!r.needHostFetch,
+                    kind: o.kind, w: o.w, h: o.h, size: r.size || 0,
                     屏上: o.顶 + ',' + o.左 + ' ' + o.屏宽 + '×' + o.屏高,
                     类型: r.换成 || (r.没换 ? r.原类型 : ''), 换成PNG: r.换成 || '', 没换: r.没换 || '' }
                   : { error: r && r.error, url: o.url, kind: o.kind, w: o.w, h: o.h };
               });
             })).then(function (items) {
-              var 好 = items.filter(function (o) { return o && o.src; });
-              var 坏 = items.filter(function (o) { return !o || !o.src; });
+              var 好 = items.filter(function (o) { return o && (o.src || o.needHostFetch); });
+              var 坏 = items.filter(function (o) { return !o || (!o.src && !o.needHostFetch); });
               done({ ok: !!好.length, items: 好, errs: 坏, 页上看到: c.length, 这一类几条: picks.length,
                 /* 换没换成 PNG 要看得见（他要的就是这一档）：几条换成了、几条没换成以及为什么 */
                 换成PNG: 好.filter(function (o) { return o.换成PNG; }).length,

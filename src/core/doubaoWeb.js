@@ -495,6 +495,50 @@
       }
     }
     var alts = {}, out = [];
+    /* Compute server conversation ID before finalizing video results so async / follow-up requests
+       (such as manual confirmation POSTs, /im/chain GET polls, and WebSocket push frames) for this
+       conversation can be mined when message #1 only returned the confirmation prompt. */
+    var 手里真号 = 是真号(cid);
+    var 我的请求 = 手里真号 ? [] : (reqs || []).filter(function (r) {
+      var post = unesc(String((r && r.postData) || '')).replace(/\s+/g, '');
+      if (!post) return false;
+      if (since && r.t && r.t < since) return false;
+      if (cid) return post.indexOf(cid) >= 0;
+      return !!raw && (post.indexOf(raw) >= 0 || post.indexOf(keys[1]) >= 0);
+    });
+    var 号眼 = 号从请求(我的请求, false);
+    var realCid = 号眼.号, 号从哪 = 号眼.号 ? '这一单那条请求的正文' : (手里真号 ? '手里已经是真号' : '');
+    if (!realCid && tier <= 1 && !号眼.几个) {
+      /* ⚠ 只在正文那一路**一枚号都没看见**时才退到返回体那一路。它看见过矛盾（认出两枚打架的号）时不许翻案：
+         返回体那一路读的是同一堆请求里更松的一层，翻案就等于"第一眼看出的矛盾不算数"——
+         而矛盾恰恰是最该拦住的那次升级（翻成功就是把卡片停到了别人那条对话上）。 */
+      var 旧眼 = 号从请求(candAll, true);
+      if (旧眼.号) { realCid = 旧眼.号; 号从哪 = '那条请求的返回'; }
+      /* 现场里报"看见更多的那一路"：正文那一路一枚号都没见过（比如手里没门牌、没一条请求喂得进去）才换成返回体的账，
+         它已经认出两枚互相矛盾的号时就留着它那本 —— 不然"号字段都没有"和"号对不上"这两种病在文件里长一个样。 */
+      if (旧眼.几条 && !号眼.几个) 号眼 = 旧眼;
+    }
+    var effCid = 手里真号 ? cid : (是真号(realCid) ? realCid : '');
+    if (wantVideo && !vids.length && 是真号(effCid)) {
+      (reqs || []).forEach(function (r) {
+        if (!r || (since && r.t != null && r.t < since)) return;
+        var post = unesc(String(r.postData || '')).replace(/\s+/g, '');
+        var uStr = String(r.url || '');
+        var body = unesc(String(r.body || ''));
+        if (!body) return;
+        var 枚2 = {}, 几2 = 0, 哪枚2 = '', mC2, reC2 = /"conversation_?id"\s*:\s*"?\s*(\d{12,24})(?!\d)/gi;
+        while ((mC2 = reC2.exec(body))) { if (!枚2[mC2[1]]) { 枚2[mC2[1]] = 1; 哪枚2 = mC2[1]; 几2++; } }
+        if (几2 === 1 && 哪枚2 !== effCid) return;
+        if (post.indexOf(effCid) < 0 && uStr.indexOf(effCid) < 0 && !(几2 === 1 && 哪枚2 === effCid)) return;
+        var vFound = videoUrlsIn(body);
+        if (vFound.length) {
+          vFound.forEach(function (u) { if (vids.indexOf(u) < 0) vids.push(u); });
+          bodies++;
+          if (hit === 0) hit = 1;
+          if (tier === 9) tier = 4;
+        }
+      });
+    }
     (wantVideo ? vids : urls).forEach(function (u) {
       var k = wantVideo ? '' : assetKey(u);
       if (!k) { out.push(u); return; }
@@ -538,42 +582,6 @@
         var al = (o.alts && o.alts.length) ? o.alts : [o.url];
         return !al.every(function (u) { return preSeen[u]; });
       });
-    }
-    /* 顺手把这条对话的**服务器真门牌**捞出来。豆包新建那条在地址栏上挂的是临时号 `local_xxx`，
-       拿它跳转会被顶成一条空对话（见 navSafe），于是"跳回这一单那条对话""按 W 跳到它的对话"
-       全都走不动 —— 真号就在它自己那条请求里，捞出来记上。 */
-    /* 这条对话的**服务器真门牌**从哪儿捞（#362 A，#364 把池子扩对了）：
-       ① 捞**属于这一单的那几条请求的正文**。他 04:29 那两份现场指出我上一版把池子取窄了：
-          我只喂"整句认上的那 1~2 条"，而真正带着这枚门牌的是**另外 8 条**（03:12 那份是 45 条）——
-          豆包那条生成请求写的是提示词、不写门牌，门牌挂在消息列表/轮询那几条上。所以现在按门牌捞整堆：
-          · 手里是 `local_` 临时号 → 喂**所有正文带着这枚临时号**的请求（别张卡的请求不会写它），
-            真号就在它们其中一条的正文或返回里；
-          · 手里连门牌都没有（地址还挂在 `/chat/?from_login=1`）→ 只喂整句 / 前 64 字对上的那几条，
-            **前 24 字不算**（编组里几张卡开头一模一样，拿它捞号会把别人的顶进来）；
-          · 手里**已经是真号** → 一次都不扫：没什么可升级的，而去别条请求的返回里翻号只会翻出矛盾的账
-            （#227 那份形状就留着走 ② 那条老路，行为不变）。
-          ⚠ 带着发送时刻筛一遍：抓包缓冲是整扇窗口共用的，上一单同句提示词的老请求不能算这一单的。
-       ② 正文那一路**一枚号都没看见**时（不是"看见两枚矛盾的号"，那种不许翻案），才退回旧的"翻返回体"：
-          只在整句对得上那两档捞，那时这条请求肯定是这一单发出去的。 */
-    var 手里真号 = 是真号(cid);
-    var 我的请求 = 手里真号 ? [] : (reqs || []).filter(function (r) {
-      var post = unesc(String((r && r.postData) || '')).replace(/\s+/g, '');
-      if (!post) return false;
-      if (since && r.t && r.t < since) return false;
-      if (cid) return post.indexOf(cid) >= 0;
-      return !!raw && (post.indexOf(raw) >= 0 || post.indexOf(keys[1]) >= 0);
-    });
-    var 号眼 = 号从请求(我的请求, false);
-    var realCid = 号眼.号, 号从哪 = 号眼.号 ? '这一单那条请求的正文' : (手里真号 ? '手里已经是真号' : '');
-    if (!realCid && tier <= 1 && !号眼.几个) {
-      /* ⚠ 只在正文那一路**一枚号都没看见**时才退到返回体那一路。它看见过矛盾（认出两枚打架的号）时不许翻案：
-         返回体那一路读的是同一堆请求里更松的一层，翻案就等于"第一眼看出的矛盾不算数"——
-         而矛盾恰恰是最该拦住的那次升级（翻成功就是把卡片停到了别人那条对话上）。 */
-      var 旧眼 = 号从请求(candAll, true);
-      if (旧眼.号) { realCid = 旧眼.号; 号从哪 = '那条请求的返回'; }
-      /* 现场里报"看见更多的那一路"：正文那一路一枚号都没见过（比如手里没门牌、没一条请求喂得进去）才换成返回体的账，
-         它已经认出两枚互相矛盾的号时就留着它那本 —— 不然"号字段都没有"和"号对不上"这两种病在文件里长一个样。 */
-      if (旧眼.几条 && !号眼.几个) 号眼 = 旧眼;
     }
     return { items: kept, 请求对上: hit, 有返回的: bodies,
       /* 现场里要说清是**凭哪一层**认上的：认到「前24字」那一档就该警惕（几张卡开头一样时会认错），
@@ -649,12 +657,33 @@
       ⚠ 不能拿「这一单自己那条生成请求出现了」（`请求对上 > 0`）当凭据：那条请求里写的是**提示词**，
         我们第一次发送就已经有了。用它翻牌等于一点发送就写「正在生成中」，
         而豆包那句确认还压根没人提交（用户 2026-10-21 重述的第⑤条：提交了才许换那句）。 */
-  function confirmSent(rl, since) {
+  var VIDEO_STARTED_RE = /视频生成好后[^。！？；]{0,12}主动发送|预计等待\s*\d+\s*分钟|你的视频生成好了|视频已生成|视频生成完成|本次使用[^。！？；]{0,40}生成[^。！？；]{0,20}预计/;
+  var SHORT_CONFIRM_POST_RE = /"(?:text|content|query|prompt|message)":"(?:1|确认(?:生成(?:视频)?)?|开始生成|生成|好的?|是|ok|yes)"|(?:^|&)(?:text|content|prompt)=1(?:&|$)/i;
+  function confirmSent(rl, since, chatId) {
     var n = 0, w = String(CONFIRM_WORD).replace(/\s+/g, '');
+    var cid = chatCid(chatId || '');
+    var hasRealCid = 是真号(cid);
     (rl || []).forEach(function (r) {
-      if (since && r && r.t && r.t < since) return;
-      var post = unesc(String((r && r.postData) || '')).replace(/\s+/g, '');
-      if (post && post.indexOf(w) >= 0) n++;
+      if (!r) return;
+      if (since && r.t != null && r.t < since) return;
+      var post = unesc(String(r.postData || '')).replace(/\s+/g, '');
+      var uStr = String(r.url || '');
+      var body = unesc(String(r.body || '')).replace(/\s+/g, '');
+      var isHist = /\/im\/(chain|conversation|message)\b/.test(uStr);
+      if (post && post.indexOf(w) >= 0) { n++; return; }
+      if (!isHist && post && hasRealCid && post.indexOf(cid) >= 0 && SHORT_CONFIRM_POST_RE.test(post)) {
+        n++; return;
+      }
+      if (body && VIDEO_STARTED_RE.test(body)) {
+        var 枚 = {}, 几 = 0, 哪枚 = '', mC, reC = /"conversation_?id"\s*:\s*"?\s*(\d{12,24})(?!\d)/gi;
+        while ((mC = reC.exec(body))) { if (!枚[mC[1]]) { 枚[mC[1]] = 1; 哪枚 = mC[1]; 几++; } }
+        if (hasRealCid) {
+          if (几 === 1 && 哪枚 !== cid) return;
+          if (post.indexOf(cid) >= 0 || uStr.indexOf(cid) >= 0 || (几 === 1 && 哪枚 === cid)) n++;
+        } else if (!几 || 几 === 1) {
+          if (post || uStr === 'ws://push') n++;
+        }
+      }
     });
     return n;
   }
@@ -1614,8 +1643,8 @@
                 ? call(code(confirmFn, { auto: false, ms: 0, chat: job.url, probe: prompt }))
                     .then(function (r) { return (r && r.found && r.kind === '钮') ? null : r; })
                 : capPeek(job).then(function (p) {
-                    /* 认的是**那句确认本身的请求**（正文写着「确认生成视频」），不是这一单那条提示词请求 */
-                    var n = confirmSent(p.reqs, job.sentAt);
+                    /* 认的是**那句确认本身的请求**（正文写着「确认生成视频」/ 手动回「1」/ 豆包回复已开始生成） */
+                    var n = confirmSent(p.reqs, job.sentAt, job.url);
                     return n > 0 ? { 抓包: n } : null;
                   });
               probe.then(function (r) {
@@ -2048,7 +2077,7 @@
                   等于一提交就写着"正在生成中"，可豆包还在等那句确认（他 2026-10-21 重述的第②条）。
                ⚠ 也不拿"成果地址都回来了"当凭据：那一刻这一单本来就要收尾了，卡片马上就不是生成态 ——
                   在此之前一直照实写「等待确认」，宁可保守也不骗他。 */
-            if (awaitingConfirm && confirmSent(p.reqs, job.sentAt) > 0) sayStatus('gen');
+            if (awaitingConfirm && confirmSent(p.reqs, job.sentAt, job.url) > 0) sayStatus('gen');
             /* 抓包里认出**豆包那句要确认的回话** —— 编组一次发三四张视频时只有这一路跟得住：
                这一眼不要窗口、不切页面，三条对话的返回同时都在手里（用户 2026-10-23 09:10 那三份：
                每张只有约三成时间在自己那条对话上，"去页面上看一眼"要排好几次窗口，14~21 秒才轮到一眼，
@@ -2168,7 +2197,13 @@
             if (c.url) rot.页上现在的号 = String(c.url);
             /* 报警器响了：窗口还在自己手上，当场把那句确认按各档规矩办掉。
                这一片算空手 —— 没确认之前成果根本不会出，接着扫这一片没意义。 */
-            if (c.ask) return (askAgain ? askAgain(false) : Promise.resolve(null)).then(function () { return null; });
+            if (c.ask) {
+              if (c.videoStarted || c.videoDone) {
+                if (awaitingConfirm) sayStatus('gen');
+                return null;
+              }
+              return (askAgain ? askAgain(false) : Promise.resolve(null)).then(function () { return null; });
+            }
             if (c.stage === 'jump') {
               navFail = c; rot.跳过去没换成++;
               offChat = true;         /* 跳这一腿没换成 = 下一片照旧不在自己这条，接着要跳转（别空一片再去报 skipped） */
@@ -2243,6 +2278,7 @@
                整单的预算还在下面兜着，不会因为一次卡住就把已经出好的图判成"没生成" */
             if (c.hung) { lastHung = c; hungN++; return null; }
             if (c.error) return c;
+            if (awaitingConfirm && (c.videoStarted || c.videoDone)) sayStatus('gen');
             /* 走到这里 = 这一片**真的在我们这条对话上扫过一眼**（skipped/jump/hung 那几片都在上面就回去了）。
                只把这种片留作"最后那一眼"，别拿"没看成"的片冒充它。 */
             lastDom = c;

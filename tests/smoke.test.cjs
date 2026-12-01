@@ -622,6 +622,170 @@ test('AC.Prefs & AC.Accounts.setActive sync default node channel with selected a
   assert.strictEqual(AC.Prefs.chan(), 'api');
 });
 
+test('AC.webGen.claimOf mines async follow-up/chain/ws Doubao videos after confirm without cross-chat leaks', () => {
+  const { AC } = createBrowserSandbox(true);
+  const prompt = '生成一条15秒竖屏梦幻城市夜景视频，以雨后街道和流动光影营造氛围';
+  const cid = '3845111222333444';
+  const otherCid = '9999888877776666';
+  const since = 10000;
+  const reqs = [
+    // Pre-since video in same chat must stay excluded by preSeen
+    {
+      url: 'https://www.doubao.com/im/chain/single?conversation_id=' + cid,
+      t: 5000,
+      postData: JSON.stringify({ conversation_id: cid }),
+      body: JSON.stringify({ conversation_id: cid, play_url: 'https://v11-vdl.doubao.com/old.mp4' })
+    },
+    // Message #1 matches original prompt (tier 0/1) and only asks confirmation
+    {
+      url: 'https://www.doubao.com/samantha/chat/completion',
+      t: 11000,
+      postData: JSON.stringify({ conversation_id: cid, text: prompt }),
+      body: JSON.stringify({ conversation_id: cid, text: '我将为你生成一条15秒竖屏视频，确认后我再开始生成视频。' })
+    },
+    // Different conversation video MUST NOT leak into this job
+    {
+      url: 'https://www.doubao.com/samantha/chat/completion',
+      t: 15000,
+      postData: JSON.stringify({ conversation_id: otherCid, text: '1' }),
+      body: JSON.stringify({ conversation_id: otherCid, video_url: 'https://v11-vdl.doubao.com/other.mp4' })
+    },
+    // Async /im/chain GET or WS push for our cid carrying the real finished video URL
+    {
+      url: 'https://www.doubao.com/im/chain/single?conversation_id=' + cid,
+      t: 18000,
+      postData: '',
+      body: JSON.stringify({
+        conversation_id: cid,
+        text: '你的视频生成好了。',
+        video_url: 'https://v11-vdl.doubao.com/final916.mp4?mime_type=video_mp4'
+      })
+    }
+  ];
+
+  const claimed = AC.webGen.claimOf(reqs, prompt, true, since, false, 'https://www.doubao.com/chat/' + cid);
+  assert.deepStrictEqual(Array.from(claimed), ['https://v11-vdl.doubao.com/final916.mp4?mime_type=video_mp4']);
+});
+
+test('AC.webGen.confirmSent detects literal word, manual "1" POST, and Doubao started/done replies', () => {
+  const { AC } = createBrowserSandbox(true);
+  const cid = 'https://www.doubao.com/chat/3845111222333444';
+  const since = 10000;
+
+  assert.strictEqual(AC.webGen.confirmSent([
+    { url: 'https://www.doubao.com/samantha/chat/completion', t: 11000, postData: '{"conversation_id":"3845111222333444","text":"生成一条视频"}', body: '{"conversation_id":"3845111222333444","text":"确认后我再开始生成视频"}' }
+  ], since, cid), 0);
+
+  assert.strictEqual(AC.webGen.confirmSent([
+    { url: 'https://www.doubao.com/samantha/chat/completion', t: 11500, postData: '{"conversation_id":"9999888877776666","text":"1"}', body: '{"conversation_id":"9999888877776666","text":"你的视频生成好了。"}' }
+  ], since, cid), 0);
+
+  assert.strictEqual(AC.webGen.confirmSent([
+    { url: 'https://www.doubao.com/samantha/chat/completion', t: 12000, postData: '{"conversation_id":"3845111222333444","content":"{\\"text\\":\\"1\\"}"}', body: '' }
+  ], since, cid), 1);
+
+  assert.strictEqual(AC.webGen.confirmSent([
+    { url: 'ws://push', t: 13000, postData: '', body: '{"conversation_id":"3845111222333444","text":"本次使用 Seedance 2.0 Mini 生成，预计等待 10 分钟。视频生成好后，我会主动发送给你。"}' }
+  ], since, cid), 1);
+
+  assert.strictEqual(AC.webGen.confirmSent([
+    { url: 'https://www.doubao.com/samantha/chat/completion', t: 14000, postData: '{"text":"确认生成视频"}', body: '' }
+  ], since, cid), 1);
+});
+
+test('AC.Inject.doubao.pollFn captures narrow 9:16 vertical video after "你的视频生成好了" without false ask abort', async () => {
+  const { AC } = createBrowserSandbox(true);
+  assert.ok(AC.webGen.scripts().wait.length > 100);
+  const prompt = '生成一条15秒竖屏梦幻城市夜景视频';
+  const cid = '3845111222333444';
+  const videoEl = {
+    tagName: 'VIDEO',
+    currentSrc: 'https://v11-vdl.doubao.com/vertical916.mp4',
+    src: 'https://v11-vdl.doubao.com/vertical916.mp4',
+    videoWidth: 720,
+    videoHeight: 1280,
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ width: 96, height: 170, top: 240, bottom: 410, left: 20, right: 116 })
+  };
+  const bodyText = prompt + '\n确认后我再开始生成视频\n1\n本次使用 Seedance 2.0 Mini 生成，预计等待 10 分钟。视频生成好后，我会主动发送给你。\n你的视频生成好了。';
+  const domCtx = vm.createContext({
+    document: {
+      body: { innerText: bodyText, textContent: bodyText },
+      querySelectorAll: (sel) => (sel === 'video' ? [videoEl] : [])
+    },
+    location: { href: 'https://www.doubao.com/chat/' + cid },
+    window: { __acBaseOf: { [cid]: [] } },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval
+  });
+  domCtx.window = domCtx;
+  const script = AC.webGen.pollSrc({
+    ms: 500,
+    every: 20,
+    video: true,
+    chat: 'https://www.doubao.com/chat/' + cid,
+    probe: prompt,
+    ask: { probe: prompt, every: 10 },
+    命名: ['rc_gen_image']
+  });
+  const res = await vm.runInContext(script, domCtx);
+  assert.ok(res && !res.ask, 'Should not emit {ask:true} once video started/done');
+  assert.strictEqual(res.videoDone, true);
+  assert.strictEqual(res.videoStarted, true);
+  assert.deepStrictEqual(Array.from(res.srcs), ['https://v11-vdl.doubao.com/vertical916.mp4']);
+});
+
+test('AC.Inject.muse.waitFn accepts narrow 9:16 & 16:9 videos, keeps blocking 128x128 avatar, and returns needHostFetch on HTTPS CORS', async () => {
+  const { AC } = createBrowserSandbox(true);
+  const avatarVid = {
+    currentSrc: 'blob:https://muse.ai/avatar-128',
+    src: 'blob:https://muse.ai/avatar-128',
+    videoWidth: 480,
+    videoHeight: 480,
+    duration: 2,
+    className: '',
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ width: 128, height: 128, top: 10, left: 10 })
+  };
+  const vertVid = {
+    currentSrc: 'https://cdn.muse.ai/out-916.mp4',
+    src: 'https://cdn.muse.ai/out-916.mp4',
+    videoWidth: 720,
+    videoHeight: 1280,
+    duration: 10,
+    className: '',
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ width: 120, height: 213, top: 200, left: 40 })
+  };
+  const videos = [avatarVid];
+  setTimeout(() => { videos.push(vertVid); }, 100);
+  const domCtx = vm.createContext({
+    document: {
+      body: { innerText: '' },
+      documentElement: {},
+      querySelectorAll: (sel) => (sel === 'video' ? videos : [])
+    },
+    location: { href: 'https://muse.ai/thread/t-123' },
+    fetch: () => Promise.reject(new Error('CORS blocked')),
+    setTimeout,
+    clearTimeout
+  });
+  domCtx.window = domCtx;
+  const waitScript = AC.WebChannelBase.buildInjectScript(
+    AC.Inject.muse.PARTS,
+    AC.Inject.muse.waitFn,
+    [{ baseline: ['blob:https://muse.ai/avatar-128'], video: true, ms: 2500, floorMs: 0, count: 1 }],
+    { injectRecipe: AC.Inject.muse.配方 }
+  );
+  const res = await vm.runInContext(waitScript, domCtx);
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.items.length, 1);
+  assert.strictEqual(res.items[0].needHostFetch, true);
+  assert.strictEqual(res.items[0].remoteUrl, 'https://cdn.muse.ai/out-916.mp4');
+});
+
 Promise.all(asyncTests.map(async (t) => {
   try {
     await t.promise;

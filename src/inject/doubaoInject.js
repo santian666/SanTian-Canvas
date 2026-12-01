@@ -2347,6 +2347,25 @@
       }
       return '';
     }
+    var VSTART = /视频生成好后[^。！？；]{0,12}主动发送|预计等待\d+分钟|本次使用[^。！？；]{0,40}生成[^。！？；]{0,20}预计/g;
+    var VDONE = /你的视频生成好了|视频已生成|视频生成完成/g;
+    function matchAfterPrompt(re) {
+      var s = '';
+      try { s = flat(String((document.body && (document.body.innerText || document.body.textContent)) || '')); }
+      catch (e) { return false; }
+      if (!s) return false;
+      var ours = flat(opts.probe || ''), oAt = ours ? s.indexOf(ours) : -1;
+      var wAt = word ? s.indexOf(word) : -1;
+      re.lastIndex = 0;
+      for (var m; (m = re.exec(s));) {
+        if (oAt >= 0 && m.index < oAt + ours.length) continue;
+        if (wAt >= 0 && m.index < wAt + word.length) continue;
+        return true;
+      }
+      return false;
+    }
+    function videoStartedNow() { return matchAfterPrompt(VSTART); }
+    function videoDoneNow() { return matchAfterPrompt(VDONE); }
     function anchorTop() {
       if (!word) return -1;
       var best = -1;
@@ -2419,7 +2438,8 @@
         all = all.filter(Boolean);
         if (!all.length) return;
         var r = v.getBoundingClientRect();
-        if (r.width < 120 || r.height < 80) return;
+        /* 抽屉较窄时 9:16 竖屏视频卡片宽度约 90~115px，按长短边阈值放行（仍挡小图标） */
+        if (Math.max(r.width, r.height) < 100 || Math.min(r.width, r.height) < 48) return;
         if (aTop > 0 && r.bottom < aTop + 8) return;   /* 同图片那一条：那句话上面的不算 */
         /* 豆包播放器常用 blob: 源，那种地址出了页面就不能用，只当"有视频了"的信号，
            真正的播放地址靠同时抓到的接口返回 */
@@ -2439,6 +2459,7 @@
     }
     /* 视频是异步长任务（豆包自己的重试预算到 6 小时），页面底部才是最新状态 */
     function busyNow() {
+      if (wantVideo && videoDoneNow()) return false;
       var t = '';
       try { t = document.body.innerText || ''; } catch (e) { return false; }
       return /生成中|创作中|排队|正在生成|正在创作|渲染中|预计|努力|稍后|Generating|generating/.test(t.slice(-20000));
@@ -2453,6 +2474,54 @@
       var t0 = Date.now(), out = [], readyN = -1, still = 0, stats = { img: 0, video: 0, base: 0, iframe: 0 };
       var askIv = null;         /* 「确认后…开始…生成」那一颗报警器（见下面 opts.ask 那段） */
       var firstAt = 0, holdAt = 0, holdN = 0, same = 0, tryAt = 0, lastBusy = false, rebased = !settleMs;
+      var didClickCard = false;
+      function closePosterDialog() {
+        if (!didClickCard) return;
+        try {
+          if (document.querySelector('[role="dialog"],[class*="modal"],[class*="lightbox"],[class*="preview"]')) {
+            ['keydown', 'keyup'].forEach(function (k) {
+              document.dispatchEvent(new KeyboardEvent(k, { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+            });
+          }
+        } catch (e) { void e; }
+      }
+      function tryClickVideoCard() {
+        try {
+          var now = Date.now();
+          var k = ckey || 'cur';
+          var rec = (window.__acDoubaoVidClickAt = window.__acDoubaoVidClickAt || {});
+          if (rec[k] && now - rec[k] < 10000) return false;
+          var aTop = anchorTop();
+          var target = null;
+          var vList = media('video');
+          for (var vi = vList.length - 1; vi >= 0; vi--) {
+            var vr = vList[vi].getBoundingClientRect();
+            if (Math.max(vr.width, vr.height) < 80 || Math.min(vr.width, vr.height) < 48) continue;
+            if (aTop > 0 && vr.bottom < aTop + 8) continue;
+            target = vList[vi]; break;
+          }
+          if (!target) {
+            var iList = media('img');
+            for (var ii = iList.length - 1; ii >= 0; ii--) {
+              var im = iList[ii];
+              var cls = typeof im.className === 'string' ? im.className : '';
+              if (/rounded-full/.test(cls)) continue;
+              var s0 = im.currentSrc || im.src || '';
+              if (BAD.test(s0)) continue;
+              var ir = im.getBoundingClientRect();
+              if (Math.max(ir.width, ir.height) < 80 || Math.min(ir.width, ir.height) < 48) continue;
+              if (aTop > 0 && ir.bottom < aTop + 8) continue;
+              target = (im.closest && im.closest('button,[role="button"],a,[class*="video"],[class*="card"],[class*="media"],div')) || im;
+              break;
+            }
+          }
+          if (!target) return false;
+          rec[k] = now;
+          didClickCard = true;
+          target.click();
+          return true;
+        } catch (e) { return false; }
+      }
       function fin(rdy, busy, why) {
         clearInterval(iv);
         if (askIv) clearInterval(askIv);
@@ -2468,6 +2537,7 @@
            手里是 `local_` 临时号或压根没号时不比（豆包会把临时号换成真号，硬比就把好单全判成"被切走"，
            #289/#227 那两条老形状会复活）—— 这条口径就是 `门牌对得上` 本身，不另起一判据。 */
         if (rdy && rdy.length && !门牌对得上()) {
+          if (didClickCard) closePosterDialog();
           done({ skipped: true, stage: 'here', url: String(pageHref() || ''),
             门牌对不上: { 手里要的: wantId, 页上是: cid(pageHref()) || '（没有号）' },
             交卷前被切走: { 凭据: why, 本该交几张: rdy.length, 第一张: String((rdy[0] && rdy[0].url) || '').slice(0, 120) },
@@ -2475,9 +2545,14 @@
             hit: 'moved', readyN: 0, busy: false, stats: stats });
           return;
         }
+        var vStartedNow = wantVideo ? videoStartedNow() : false;
+        var vDoneNow = wantVideo ? videoDoneNow() : false;
+        if (didClickCard && rdy && rdy.length) closePosterDialog();
         done({ srcs: out.map(function (o) { return o.url; }), imgs: out,
           waited: Date.now() - t0, firstMs: firstAt ? firstAt - t0 : 0, hit: why,
-          readyN: rdy.length, busy: busy, stats: stats, url: String(pageHref() || '') });
+          readyN: rdy.length, busy: busy, stats: stats,
+          videoStarted: vStartedNow, videoDone: vDoneNow,
+          url: String(pageHref() || '') });
       }
       /* 这一片**还没东西可交**时顺手问一句：豆包是不是把"这次不给你出了"写在对话里了（次数用完那一类，#293）。
          整页文字一轮读一次太贵（图片 150 毫秒一轮），800 毫秒问一次足够 —— 那一类回话不会一闪就没。
@@ -2516,11 +2591,13 @@
            等的就是这一片的尾巴，尾巴越长"点了发送半天没反应"越明显。 */
         if (wantVideo) {
           var rdyV = ready(cur);
+          var vDone = videoDoneNow();
           if (!rdyV.length && chkRefuse()) return;
+          if (!rdyV.length && vDone) tryClickVideoCard();
           if (rdyV.length === readyN) still += 1; else { still = 0; readyN = rdyV.length; }
           var bv = busyNow();
-          /* 视频是后台长任务，1 秒一轮 + 连续 3 轮不变才交，抢跑只会拿到半个 */
-          if (readyN && still >= 3 && !bv) { fin(rdyV, bv, 'stable'); return; }
+          /* 视频是后台长任务，1 秒一轮 + 连续 3 轮不变才交（若页面已出现“你的视频生成好了”则稳 1 轮即交） */
+          if (readyN && ((vDone && still >= 1) || (still >= 3 && !bv))) { fin(rdyV, bv, vDone ? 'done' : 'stable'); return; }
           if (Date.now() - t0 > limitMs) { fin(rdyV, bv, 'limit'); return; }
           return;
         }
@@ -2577,6 +2654,7 @@
         var aw = String(opts.ask.probe || '').replace(/@\[([^\]]*)\]/g, '$1').replace(/@/g, '').replace(/\s+/g, '').slice(0, 24);
         var AR = new RegExp('确认后[^。！？；]{0,12}?(?:再|才)?开始[^。！？；]{0,8}?生成', 'g');
         askIv = setInterval(function () {
+          if (wantVideo && (videoStartedNow() || videoDoneNow())) return;
           var s = '';
           try { s = String((document.body && (document.body.innerText || document.body.textContent)) || '').replace(/\s+/g, ''); }
           catch (e) { return; }
@@ -3611,7 +3689,7 @@
       var host = u.replace(/^https?:\/\//, '').split('/')[0];
       if (/\.(mp4|mov|webm|m3u8)(\?|$)/i.test(u)) add(u);
       else if (/mime_type=video/i.test(u)) add(u);
-      else if (/(vod|vdl|video|play|media)[._-]|^(v|s)[0-9]+[.-]/i.test(host)) add(u);
+      else if (/(vod|vdl|video|play|media)[._-]|^(v|s)[0-9]+[.-]|bytevod|bytevcloud|volcvod|doubaocdn/i.test(host)) add(u);
     });
     var re = /"([a-z_]*(?:video|play|download)[a-z_]*)"\s*:\s*"(https?:[^"]{12,})"/gi, m;
     while ((m = re.exec(clean))) {
@@ -3699,6 +3777,9 @@
     pullFn: pullFn,
     wmInfo: wmInfo,
     pickVideoUrl: pickVideoUrl,
+    unesc: unesc,
+    urlsIn: urlsIn,
+    videoUrlsIn: videoUrlsIn,
     PARTS: PARTS,
     输入框配方: 输入框配方,
     发送钮配方: 发送钮配方,
