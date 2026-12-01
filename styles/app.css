@@ -1,0 +1,1220 @@
+:root {
+  /* 配色取自参考截图：画布 #0a0a0a / 面板 #141414 / 悬停 #2b2b2b / 文字 #fafafa */
+  --bg: #0a0a0a;
+  --panel: #141414;
+  --panel-2: #1f1f1f;
+  --line: #2b2b2b;
+  --line-soft: rgba(255, 255, 255, .08);
+  --text: #fafafa;
+  --text-dim: #909090;
+  --accent: #4d6dff;
+  --accent-soft: rgba(77, 109, 255, .18);
+  --danger: #ff5b6b;
+  --top-h: 46px;
+  --radius: 10px;
+  --shadow: 0 8px 28px rgba(0, 0, 0, .55);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.5 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#app { position: fixed; inset: 0; }
+
+/* ---------- stage ---------- */
+#stageWrap {
+  position: absolute;
+  inset: 0;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, rgba(255, 255, 255, .11) 1.1px, transparent 1.2px);
+  background-repeat: repeat;
+  overflow: hidden;
+}
+#stage { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+#stageWrap.tool-note #stage, #stageWrap.tool-text #stage, #stageWrap.tool-image #stage, #stageWrap.tool-video #stage { cursor: copy; }
+#stageWrap.tool-connect #stage, #stageWrap.grabbing #stage { cursor: grab; }
+#stageWrap.grabbing #stage { cursor: grabbing; }
+/* 全屏播放：按卡片上那颗"全屏"钮时临时挂一个真 <video>（画布里的画面是 drawImage 画的，不能全屏），
+   退出全屏由 commands.js 把它撤掉。原生控件留着，用户在里头的进度/音量自己调。 */
+.ac-fsview {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  background: #000; margin: 0; z-index: 90;
+}
+
+#chrome { position: absolute; inset: 0; pointer-events: none; }
+#chrome > * { pointer-events: auto; }
+
+/* ---------- top bar ---------- */
+#topbar {
+  position: absolute; top: 0; left: 0; right: 0; height: var(--top-h);
+  display: flex; align-items: center; gap: 6px; padding: 0 12px;
+  background: linear-gradient(180deg, rgba(29, 29, 34, .96), rgba(29, 29, 34, .72));
+  border-bottom: 1px solid var(--line-soft);
+  backdrop-filter: blur(10px);
+}
+/* 工程名居中（用户 2026-10-15 的截图）：绝对居中在整条顶栏上，不随左右按钮多少而偏 */
+#topbar .brand { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; }
+#docTitle {
+  background: transparent; border: 1px solid transparent; color: var(--text);
+  font-size: 13px; font-weight: 600; padding: 4px 8px; border-radius: 6px;
+  width: 190px; max-width: 30vw; text-align: center;
+}
+#docTitle:hover { border-color: var(--line); }
+#docTitle:focus { border-color: var(--accent); background: var(--panel-2); outline: none; }
+.spacer { flex: 1; }
+.tgroup { display: flex; align-items: center; gap: 2px; padding: 2px; background: var(--panel-2); border-radius: 8px; }
+
+.iconbtn {
+  height: 28px; min-width: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px;
+  justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim);
+  font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.iconbtn:hover { background: rgba(255, 255, 255, .07); color: var(--text); }
+.iconbtn:active { background: rgba(255, 255, 255, .12); }
+.iconbtn[disabled] { opacity: .35; cursor: default; }
+.iconbtn[disabled]:hover { background: transparent; }
+.iconbtn.primary { background: var(--accent); color: #fff; }
+.iconbtn.primary:hover { background: #5f7dff; }
+.iconbtn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* ---------- 右键菜单里的颜色格子 ---------- */
+.swatches { display: flex; gap: 6px; flex-wrap: wrap; padding: 2px 10px 8px; }
+.sw { width: 22px; height: 22px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.sw:hover { border-color: rgba(255, 255, 255, .45); }
+.sw.on { border-color: #fff; }
+
+/* ---------- 右下角那一排：上排 回到原点 · 资产管理，下排 适应画布 · 缩放 ----------
+   尺寸按用户 2026-10-17 两张截图量的（÷1.5 换成 CSS）：缩放药丸 125×38 贴右下角 10 不动，
+   左边一列两颗 38×38 方钮（上=回到原点、下=适应画布），「资产管理」那条跟药丸等宽等高，间距 5。
+   两列 grid：右列的宽是药丸撑出来的，「资产管理」挂同一列就自动对齐，
+   缩放数字从 100% 变成 125% 也不会把它挤歪。 */
+#hud {
+  position: absolute; right: 10px; bottom: 10px; display: grid; gap: 5px;
+  grid-template-columns: auto auto; align-items: center;
+}
+#hud .hud-btn {
+  height: 38px; min-width: 38px; padding: 0 8px; display: inline-flex; align-items: center;
+  justify-content: center; gap: 5px; background: var(--panel); border: 1px solid var(--line-soft);
+  border-radius: var(--radius); box-shadow: var(--shadow); color: var(--text-dim);
+  font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+#hud .hud-btn:hover { background: var(--panel-2); color: var(--text); }
+#hud .hud-btn.on { background: #2b2b31; color: #fff; }
+/* 空画布那三行引导（用户 2026-10-21 写的原话）：只在画布上一张卡片都没有时钉在视口正中。
+   字号 48 / 32 / 16 是**屏幕像素** —— 这是软件给他的话，不跟画布缩放走；行高按 1 收死，
+   这样行与行之间那个 margin 就是肉眼看到的间隔（不是行框之间的距离，#238 那条教训）。
+   行距：ManGoo → 漫果画布已准备好 **8**，第二行 → 第三行 **16**（他 2026-10-21 晚说第一道"再调小一点"）。
+   颜色：ManGoo 那颗是 **rgb(242,201,76)**（跟提示词里【参考图N】那个黄同一个色号，他 2026-10-21 点名），
+   第二行 78% 白（他要过"别纯白"），第三行仍是那档暗白。
+   pointer-events:none 是必须的：它压在画布正中，挡着就没法右击建卡了。 */
+#cvHint {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: none; text-align: center; pointer-events: none; z-index: 3; user-select: none;
+}
+#cvHint.on { display: block; }
+#cvHint b {
+  display: block; margin-top: 16px; line-height: 1; font-weight: 600;
+  letter-spacing: .5px; color: rgba(255, 255, 255, .78); white-space: nowrap;
+}
+#cvHint b:first-child { margin-top: 0; }
+#cvHint .h-brand { font-size: 48px; color: rgb(242, 201, 76); }
+#cvHint .h-sub { margin-top: 8px; font-size: 32px; }
+#cvHint span {
+  display: block; margin-top: 16px; font-size: 16px; line-height: 1;
+  color: rgba(255, 255, 255, .26); white-space: nowrap;
+}
+#hud .hud-btn svg {
+  width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+#hud .sq { padding: 0; }
+/* 四格全点名：漏掉哪颗，哪颗就被 grid 自动排到别处去（第一版就这么排错过） */
+#hud [data-h="origin"] { grid-area: 1 / 1; }
+#hud [data-h="assets"] { grid-area: 1 / 2; }
+#hud [data-h="fit"] { grid-area: 2 / 1; }
+#zoombbar { grid-area: 2 / 2; display: flex; align-items: center; gap: 2px; padding: 4px;
+  background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+#zoomPct { min-width: 52px; text-align: center; font-size: 12px; color: var(--text); cursor: pointer; }
+
+/* ---------- context menu ----------
+   参考截图实测：菜单宽 245、行高 57、底色 #141414、悬停 #2b2b2b 满行、文字 #fafafa、图标灰。
+   按 1.5 倍缩放换算成下面的 CSS 值。 */
+/* 菜单必须浮在左右两栏（60 / 61 / 64）、顶栏（66）和生成面板（70~72）之上：
+   「工程切换」的下拉就挂在右栏那一列上，压在资产管理后面等于看不见。
+   还要压过「我的项目」（120）和「设置」（125）—— 那两块也挂在 #app 里才轮得到比大小：
+   #app 是 fixed，本身一个层叠上下文，浮层要是挂在 body 上，这里写多少都压不住它。 */
+#menu {
+  position: absolute; min-width: 176px; padding: 0; background: #141414;
+  border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); z-index: 126; display: none;
+  overflow: hidden; padding: 4px;
+}
+#menu .mi {
+  display: flex; align-items: center; height: 38px; padding: 0 10px; gap: 10px;
+  border-radius: 7px; color: #fafafa; font-size: 13.5px; cursor: pointer; white-space: nowrap;
+}
+#menu .mi:hover { background: #2b2b2b; color: #fafafa; }
+#menu .mi .mi-ic { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: #a1a1a1; }
+#menu .mi:hover .mi-ic { color: #fafafa; }
+#menu .mi .mi-ic svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#menu .mi .mi-ic.blank { width: 0; margin-right: -10px; }
+/* 名字那一截不许被 flex 压窄：flex 默认能缩，长工程名（「士大夫士大夫…」那种）就会被 #menu 的
+   overflow:hidden 切掉尾巴，弹窗也永远不会为它变宽。flex:none 让它按内容撑开，整列跟着长宽。 */
+#menu .mi .mi-tx { flex: none; }
+#menu .mi .k { margin-left: auto; padding-left: 14px; color: #737373; font-size: 11.5px; }
+#menu .mi:hover .k { color: #909090; }
+#menu .mi.danger { color: var(--danger); }
+#menu .mi.danger:hover { color: #ff8a95; }
+#menu .sep { height: 1px; margin: 4px 6px; background: rgba(255, 255, 255, .08); }
+
+/* ---------- text editor overlay ---------- */
+#textEditor {
+  position: absolute; display: none; margin: 0; padding: 0; border: 0; resize: none; overflow: hidden;
+  background: transparent; color: inherit; font-family: inherit; outline: none; z-index: 20;
+  caret-color: #fff; user-select: text; white-space: pre-wrap; word-break: break-word;
+}
+/* 文本卡片右上角那颗 ⤢ 展开出来的大编辑窗：居中一块、宽就是卡片那一档（42 字），
+   所以折行跟卡片一致，展开只多了高度。遮罩跟提示词那块大窗同款。 */
+#tx-scrim {
+  position: absolute; inset: 0; z-index: 72; display: none; background: rgba(8, 8, 10, .55);
+  -webkit-backdrop-filter: blur(9px) saturate(.85); backdrop-filter: blur(9px) saturate(.85);
+}
+#tx-scrim.on { display: block; }
+/* 文本卡片「展开」出来的那块面板 = 提示词框展开的同一副长相：同一个底色/圆角/内缩/阴影，
+   顶上那一排放 ⤡，下面才是文字区（文字自己滚，字不会从 padding 钻到 ⤡ 底下去） */
+#tx-big {
+  position: absolute; display: none; z-index: 74; flex-direction: column;
+  background: #141414; border-radius: 20px; padding: 14px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .6);
+}
+#tx-big.on { display: flex; }
+#tx-big .tx-head { flex: none; height: 30px; }
+#textEditor.big {
+  position: relative; z-index: auto; flex: 1 1 auto; min-height: 0; margin-top: 12px;
+  padding: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+#tx-close {
+  position: absolute; z-index: 75; display: none; width: 30px; height: 30px; place-items: center;
+  border: 0; border-radius: 8px; background: transparent; color: #a1a1a1; cursor: pointer;
+}
+#tx-close:hover { background: rgba(255, 255, 255, .1); color: #fafafa; }
+#tx-close svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- toast ---------- */
+/* 层级要在**所有东西之上**：以前是 60，比账号抽屉（#accdrawer 64）还低一档 ——
+   他在 Muse 卡上点「导出页面结构」，那一句回话被页面本身盖掉一半（用户 2026-10-31 点名：弹窗层级应该在最上层）。
+   气泡是 pointer-events:none 的自动消失提示，压住谁都行，不该反过来被压住。 */
+#toast {
+  position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; z-index: 140;
+}
+#toast div {
+  padding: 8px 16px; border-radius: 999px; background: rgba(36, 36, 43, .96); border: 1px solid var(--line);
+  color: var(--text); font-size: 12px; box-shadow: var(--shadow); animation: pop .18s ease-out;
+}
+@keyframes pop { from { opacity: 0; transform: translateY(6px); } }
+
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: #3a3a45; border-radius: 9px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- 编组框上方那一排（选中框才出现：整理 / 一键生成） ----------
+   截图 2 量的：底 #141414、一圈 #2e2e2e、整条两头圆；两颗钮无边框、纯白字 + 图标。
+   大小不跟画布缩放走（跟生成面板同一档做法：画布只是把它挪位置）。 */
+#grpbar {
+  position: absolute; display: none; z-index: 26; align-items: center; gap: 4px;
+  padding: 4px; background: #141414; border: 1px solid #2e2e2e; border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+}
+#grpbar .gb-btn {
+  height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent;
+  color: #fafafa; font: inherit; font-size: 13px; cursor: pointer;
+  display: flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+#grpbar .gb-btn:hover { background: #2b2b2b; }
+/* 图标必须自己写明 stroke:currentColor + fill:none：SVG 默认是实心黑描边无，
+   少了这几句那两颗图标会黑成一团（跟 #menu / .iconbtn 同一套写法） */
+#grpbar .gb-btn svg {
+  width: 16px; height: 16px; flex: none;
+  stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* ---------- 节点下方的生成面板 ----------
+   参考截图实测：面板 918×325、离节点底 20、比节点左右各宽 52、底 #141414、圆角≈20 */
+#genpanel {
+  position: absolute; display: none; z-index: 25;
+  background: #141414; border: 1px solid rgba(255, 255, 255, .07);
+  border-radius: 20px; padding: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, .6);
+  user-select: text;
+}
+#genpanel .gp-top { display: flex; align-items: center; gap: 10px; }
+#genpanel .gp-sq {
+  width: 40px; height: 40px; border-radius: 11px; border: 0; background: #1f1f1f;
+  color: #d4d4d4; display: grid; place-items: center; cursor: pointer; flex: none;
+}
+#genpanel .gp-sq:hover { background: #2b2b2b; color: #fff; }
+#genpanel .gp-sq.dash { background: transparent; border: 1px dashed rgba(255, 255, 255, .22); color: #8a8a8a; }
+#genpanel .gp-sq.dash:hover { border-color: rgba(255, 255, 255, .4); color: #d4d4d4; }
+/* 「添加参考图」跟参考图缩略图同尺寸、同圆角（你要求的）；图标也跟着放大一档 */
+#genpanel .gp-sq.dash { width: 66px; height: 66px; border-radius: 11px; }
+#genpanel .gp-sq.dash svg { width: 22px; height: 22px; }
+#genpanel .gp-sq svg, #genpanel .gp-exp svg, #genpanel .gp-chip svg, #genpanel .gp-send svg {
+  width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+#genpanel .gp-exp { margin-left: auto; width: 30px; height: 30px; border: 0; background: transparent; color: #737373; cursor: pointer; border-radius: 8px; display: grid; place-items: center; }
+#genpanel .gp-exp:hover { background: #1f1f1f; color: #d4d4d4; }
+/* 高度由 paintHeight() 按行数算（5 行基础 ~ 15 行封顶），这里不再定 min-height 抢它的活 */
+/* 提示词框 + 背后那层着色层：textarea 里的字没法只给一部分上色，所以在它正下方放一层
+   同字体、同宽度、同排版的镜像层，【参考图N】在镜像层里是黄色（截图那个色 #f2c94c）。
+   两层文字一模一样（标记就是真文字），所以不会错位；textarea 自己的字改成透明、只留光标 */
+#genpanel .gp-inwrap { position: relative; margin-top: 10px; }
+#genpanel .gp-hl {
+  position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none;
+  white-space: pre-wrap; word-break: break-word; overflow: hidden;
+  color: #fafafa; font-size: 14px; line-height: 1.6;
+}
+/* 只改颜色，不加粗不斜体不改字号 —— 镜像层跟 textarea 必须一字不差地等宽，否则两层会错位 */
+#genpanel .gp-hl .mk { color: #f2c94c; font-style: normal; font-weight: inherit; }
+/* 连进来的文本卡那段话（用户 2026-10-23 #295 用法一，23:5x 那张截图钉死的长相）：
+   白字那一栏还是他自己的、能改；这段灰字在它**下面一块自己的框里**，改不了，线一断就没了。
+   发出去的是「他那段 + 这段」，顺序也是这个。 */
+#genpanel .gp-linked {
+  margin-top: 8px; padding: 8px 10px; max-height: 132px; overflow-y: auto;
+  border: 1px solid rgba(255, 255, 255, .16); border-radius: 8px;
+  color: #8f8f96; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+  -webkit-user-select: none; user-select: none; cursor: default;
+}
+/* 这块不再自己写滚动条样式：全局那一档（9 的槽、#3a3a45、两边各 2 透明边 → 看得见的是 5、圆角 9）
+   就是提示词框那条的长相 —— 用户 2026-10-24 #311 点名"被引用的文本那条参照提示词框那条"。
+   ⚠ 这里原来写的是 `background` 简写，它会把全局那句 `background-clip:content-box` 一起冲掉，
+   所以那条会铺满 10 宽一片浅灰，看着像另一种滚动条。 */
+#genpanel .gp-input {
+  position: relative; z-index: 1;
+  display: block; width: 100%; padding: 0; border: 0; resize: none;
+  background: transparent; color: transparent; caret-color: #fafafa;
+  font: inherit; font-size: 14px; line-height: 1.6; outline: none;
+}
+#genpanel .gp-input::placeholder { color: #737373; }
+/* ⤢ 展开：变成居中的大编辑窗，中间文字区自己滚动，上下两排按钮钉住 */
+#gp-scrim {
+  position: absolute; inset: 0; z-index: 70; display: none; background: rgba(8, 8, 10, .55);
+  -webkit-backdrop-filter: blur(9px) saturate(.85); backdrop-filter: blur(9px) saturate(.85);
+}
+#gp-scrim.on { display: block; }
+/* 字号故意不跟收起态不同：宽是按「54 字一行」定的，换字号那一档的字数就变了 */
+#genpanel.big { display: flex; flex-direction: column; z-index: 71; overflow: hidden; }
+/* 整扇窗的宽和高由 bigSize() 钉死（文本卡片那颗 ⤢ 展开的窗照同一个数），
+   所以中间这块文字区改成吃剩下的高度：上下那几排各自占多高就不用手算了 */
+#genpanel.big .gp-inwrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+#genpanel.big .gp-input { flex: 1 1 auto; min-height: 0; }
+#genpanel.big .gp-count, #genpanel.big .gp-bar, #genpanel.big .gp-top, #genpanel.big .gp-refs, #genpanel.big .gp-linked { flex: none; }
+/* 展开那一档也不再单独改这条：改了它就跟下面那块灰字的滚动条长得不一样（#311 同一件事），
+   两头都用全局那一档 */
+#genpanel.big .gp-count { text-align: right; }
+#genpanel .gp-count { text-align: right; margin-top: 4px; font-size: 11px; line-height: 1; color: #6b6b73; }
+/* 「匹配素材」按钮 + 匹配出来的参考图那一排（绿框、右下角名字、右上 ✕ 移除） */
+#genpanel .gp-pill {
+  height: 28px; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .16); border-radius: 999px;
+  background: #1f1f1f; color: #fafafa; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+#genpanel .gp-pill:hover { background: #2b2b2b; }
+/* 匹配素材两个状态：没匹配上就是截图 1 那种暗色描边；匹配成功后整颗亮起来
+   （白底黑字，跟"上传视频""发送"那颗同一个亮色语言），参考图清空后自动回到暗色 */
+#genpanel .gp-pill.on { background: #fafafa; border-color: #fafafa; color: #111114; font-weight: 600; }
+#genpanel .gp-pill.on:hover { background: #fff; }
+/* 参考图缩略图排在「添加参考图」那颗虚线钮左边（照截图：圆角方块、名字压在底部暗渐变上、
+   滑上去右上角才出红叉）。卡片 66 = 邻居那颗 40 方钮的 1.5 倍再放大 0.5 倍（你指定的），
+   字号和红叉按截图同比例放大（截图里卡片约 69~76、字约 13、叉约 20） */
+/* 参考图那一排：单独一行，在提示词下方、底部按钮上方，靠左（你圈的位置） */
+#genpanel .gp-refs {
+  display: flex; gap: 8px; margin-top: 8px;
+  align-items: center; align-content: center; flex-wrap: wrap;
+}
+#genpanel .gp-ref { position: relative; width: 66px; height: 66px; flex: none; }
+#genpanel .gp-ref .ph {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  border-radius: 11px; overflow: hidden; background: #1a1a1e;
+}
+#genpanel .gp-ref img, #genpanel .gp-ref video { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 文本节点被连过来当参考：封面不再摆它自己写的那几句话，换成一块灰底 + 四道横杠
+   （用户 2026-10-18 那张截图实测：底 #525252、杠纯白；那颗先给到 28，他说还大，收到 22），
+   底下那行字写「文本N」 */
+#genpanel .gp-ref.tx-ref .ph { background: #525252; }
+/* 那颗往上挪一点（用户 2026-10-18）：让出底下那条 20 高的字带，等于在带子以上那块居中 */
+#genpanel .gp-ref .ic {
+  display: grid; place-items: center; width: 100%; height: 100%;
+  padding-bottom: 20px; box-sizing: border-box; color: #fff;
+}
+#genpanel .gp-ref .ic svg { width: 22px; height: 22px; }
+/* 右键缩略图（提示词下面那排引用卡 / 资产管理那一栏）直接开这一层：整幅原图 / 视频 / 全文，点背景或按 Esc 关。
+   比展开窗（74）还高一层，但仍在 #app 里面（挂 body 会被 #app 那个层叠上下文压住）。
+   position:fixed 不跟着 #chrome 那块走：#chrome 自己让开了顶栏和左右两栏（top/left/right 那几个 var），
+   要是 absolute，从右栏点出来的"原图"只糊住画布那一片、图还会溢出到栏子外面 */
+#gp-view {
+  position: fixed; inset: 0; z-index: 76; display: none; place-items: center;
+  background: rgba(8, 8, 10, .78);
+  -webkit-backdrop-filter: blur(9px) saturate(.85); backdrop-filter: blur(9px) saturate(.85);
+}
+#gp-view.on { display: grid; }
+#gp-view .gv-media { display: block; max-width: 86vw; max-height: 86vh; border-radius: 12px; background: #000; }
+#gp-view .gv-tx {
+  max-width: 70vw; max-height: 80vh; overflow: auto; padding: 22px 26px;
+  background: #141414; border-radius: 14px; color: #fafafa;
+  font-size: 15px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; user-select: text;
+}
+/* 底部那条按用户 2026-10-17 截图量的：不是渐变，是一条**通栏深色带**（带高 ≈ 卡片的 31%、
+   压在图上的黑约 .55），字居中 —— 14px 用户嫌大，收到 12px（带子高度不动） */
+#genpanel .gp-ref .nm {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 20px; line-height: 20px; padding: 0 3px;
+  text-align: center; font-size: 12px; color: #fff; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  background: rgba(0, 0, 0, .55);
+}
+/* ✕ 平时不显示，鼠标滑到卡片上才出现：红底白叉压在右上角（截图 3 那个位置） */
+#genpanel .gp-ref .x {
+  position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; padding: 0; border: 0;
+  border-radius: 50%; background: #ef4444; color: #fff; font-size: 11px; line-height: 1;
+  cursor: pointer; display: none; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+}
+#genpanel .gp-ref:hover .x { display: grid; }
+#genpanel .gp-count b { font-weight: 600; color: #8a8a92; }
+#genpanel .gp-count.full, #genpanel .gp-count.full b { color: #ff7a7a; }
+#genpanel .gp-bar { display: flex; align-items: center; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
+#genpanel .gp-chip {
+  height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent;
+  color: #fafafa; font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+}
+#genpanel .gp-chip:hover { background: #1f1f1f; }
+/* 走 API 而设置里一条模型都没有 → 这颗点不动（disabled 的 button 根本不派发 click），
+   字和箭头一起灰下去，别留一副"还能选"的样子 */
+#genpanel .gp-chip[disabled] { color: #6b6b72; cursor: default; }
+/* 文本节点这一单没有"路线"和"比例"可挑：整颗收掉（不是灰着，灰着还占位） */
+#genpanel .gp-chip.hide { display: none; }
+#genpanel .gp-chip[disabled]:hover { background: transparent; }
+#genpanel .gp-chip[disabled] svg { color: #55555c; }
+#genpanel .gp-chip svg { width: 15px; height: 15px; color: #a1a1a1; }
+#genpanel .gp-chip svg:last-child { width: 13px; height: 13px; }
+/* 按钮上「比例」是字段名，跟后面的值之间留 5px（跟图标到文字那档间距一样），
+   挤在一起读着像「比例自适应」一个词 */
+#genpanel .gp-lb-k { margin-right: 5px; }
+#genpanel .gp-gap { flex: 1; }
+#genpanel .gp-send {
+  position: relative;
+  width: 34px; height: 34px; border-radius: 50%; border: 0; background: #fafafa; color: #0a0a0a;
+  display: grid; place-items: center; cursor: pointer; flex: none;
+}
+#genpanel .gp-send:hover { background: #fff; }
+/* 生成中这一颗点不动（用户 2026-10-20 改的：只禁**正在生成的那张卡**自己的发送钮，
+   别的卡照常能点 —— 面板是全局共用的一块 DOM，忙态按节点记，见 genPanel.js 的 busyIds）。
+   配色跟 .gp-chip[disabled] 一个口径：灰到底 + 悬停不亮。 */
+#genpanel .gp-send[disabled] { background: #3a3a40; color: #8b8b93; cursor: default; }
+#genpanel .gp-send[disabled]:hover { background: #3a3a40; }
+/* "这一单在跑"另外由节点卡片自己说（骨架微光 + 框内一句"正在生成中"，都归渲染器画）。 */
+#genpanel .gp-send svg { width: 17px; height: 17px; stroke-width: 2.1; }
+/* 「取消等待」：只有这张卡卡在「等待确认生成视频中」时才露面（显隐归 genPanel.js 的 paintBusy）。
+   做成一颗安静的文字钮 —— 它不是主操作，别跟右边那颗白色发送钮抢眼神。 */
+#genpanel .gp-cancel {
+  height: 30px; padding: 0 11px; margin-right: 8px; flex: none; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .12); border-radius: 8px; background: #2b2b2b;
+  color: #d4d4d4; font-size: 12px; line-height: 28px; white-space: nowrap;
+}
+#genpanel .gp-cancel:hover { background: #383838; color: #fafafa; }
+
+/* 「一键识别」那张卡**不走这块面板**（用户 2026-10-20：卡片下面那块整块删掉）——
+   那颗钮画在卡片里面左上角，尺寸见 renderer.js 的 AC.recogRunRect。 */
+
+.gp-pop {
+  position: absolute; min-width: 150px; padding: 4px; background: #1f1f1f;
+  border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); z-index: 5;
+}
+.gp-pop .mi { display: block; padding: 7px 9px; border-radius: 6px; color: #fafafa; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.gp-pop .mi:hover { background: #2b2b2b; }
+/* 比例 + 数量合在同一个下拉里：分两栏，每栏一排 4 个方格。
+   每格都带一圈暗边框，选中的那圈亮、底变浅、字变白（跟截图一致，不用蓝色） */
+.gp-pop.grid { display: block; padding: 10px; min-width: 0; }
+.gp-sec + .gp-sec { margin-top: 12px; }
+.gp-sec-t { font-size: 12px; color: #8a8a92; margin: 0 2px 7px; }
+.gp-sec-row { display: grid; grid-template-columns: repeat(4, 68px); gap: 8px; }
+/* 没有格子可挑的那一栏（认不出模型家族时的「分辨率」）只剩这行灰字 */
+.gp-sec-note { font-size: 12px; line-height: 17px; color: #7a7a80; max-width: 296px; }
+.gp-pop.grid .mi {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+  height: 62px; padding: 0 4px; border: 1px solid rgba(255, 255, 255, .09); border-radius: 10px;
+  background: #1a1a1a; white-space: nowrap;
+}
+.gp-pop.grid .mi.mnum { height: 42px; }
+.gp-pop.grid .mi:hover { background: #232326; }
+.gp-pop.grid .mi.on { border-color: rgba(255, 255, 255, .62); background: #2a2a2e; }
+.gp-pop.grid .mi.on:hover { background: #303036; }
+.mt-box { display: block; border: 1.5px solid #7a7a82; border-radius: 4px; }
+/* 比例格子：形状框那一行高度定死，文字单独一行 —— 不然 9:16 那种高框会把自家文字顶下去、
+   16:9 那种扁框又把自己文字提上来，同一排的文字七上八下（照截图：一排文字一条线，一排框一个中心）。
+   行距只留 3px：图标和文字要挨得近，参考截图那种紧凑感 */
+.gp-pop.grid .mi.mtile:not(.mnum) {
+  display: grid; grid-template-rows: 24px 16px; row-gap: 3px; align-content: center;
+  justify-items: center; align-items: center;
+}
+/* 「自适应」不绑定某个比例，所以画一圈更圆一点的方框，跟具体比例区分开 */
+.mt-box.auto { border-radius: 7px; }
+/* 行高钉死：line-height: normal 时「自适应」(中文回退字体) 和 "9:16" (拉丁字体) 的字框高度不一样，
+   垂直居中就会一个高一个低 —— 钉成 16px 跟那一行等高，一排文字才在同一条线上 */
+.mt-lb { font-size: 12px; line-height: 16px; color: #9a9aa2; }
+.gp-pop.grid .mi.on .mt-box { border-color: #e6e6ea; }
+.gp-pop.grid .mi.on .mt-lb { color: #fafafa; }
+/* 视频时长那一栏：一条滑杆 + 右边「数字 S ▴▾」的小方框，照截图 */
+.gp-dur { display: flex; align-items: center; gap: 14px; padding: 0 2px 2px; }
+.gp-dur-r {
+  flex: 1; min-width: 120px; height: 3px; border-radius: 2px; background: #3a3a40;
+  -webkit-appearance: none; appearance: none; outline: none; cursor: pointer;
+}
+.gp-dur-r::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+  background: #fafafa; border: 0; cursor: pointer;
+}
+.gp-dur-r::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fafafa; border: 0; }
+.gp-dur-box {
+  display: flex; align-items: center; gap: 6px; flex: none;
+  background: #232326; border: 1px solid rgba(255, 255, 255, .14); border-radius: 12px;
+  padding: 6px 6px 6px 14px;
+}
+.gp-dur-n {
+  width: 30px; background: none; border: 0; outline: none; color: #fafafa;
+  font-size: 15px; font-weight: 600; text-align: center; -moz-appearance: textfield; appearance: textfield;
+}
+.gp-dur-n::-webkit-inner-spin-button, .gp-dur-n::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.gp-dur-box i { font-style: normal; font-size: 13px; color: #7c7c85; }
+/* 上下键：两个细折角箭头竖着排（照截图，不是字符 ▴▾） */
+.gp-dur-step { display: flex; flex-direction: column; gap: 1px; }
+.gp-dur-step button {
+  width: 18px; height: 15px; display: grid; place-items: center;
+  padding: 0; border: 0; background: none; cursor: pointer;
+}
+.gp-dur-step button i {
+  display: block; width: 7px; height: 7px;
+  border-top: 1.6px solid #9a9aa2; border-right: 1.6px solid #9a9aa2;
+}
+.gp-dur-step button:first-child i { transform: rotate(-45deg) translate(-1px, 1px); }
+.gp-dur-step button:last-child i { transform: rotate(135deg) translate(-1px, 1px); }
+.gp-dur-step button:hover i { border-color: #fafafa; }
+/* 到顶 / 到底：箭头灰掉并禁用（灰到跟边框一个档次，看着就点不动） */
+.gp-dur-step button[disabled] { cursor: default; }
+.gp-dur-step button[disabled]:hover i { border-color: #45454c; }
+.gp-dur-step button[disabled] i { border-color: #45454c; }
+/* 模型选择：按截图那种卡片排（名字 + 角标 + 一行说明，选中打勾，会员档灰掉） */
+.gp-pop.rich { min-width: 300px; padding: 6px; }
+.gp-pop .mcard { padding: 9px 10px; border-radius: 9px; white-space: normal; }
+.gp-pop .mcard + .mcard { margin-top: 2px; }
+.mc-top { display: flex; align-items: center; gap: 7px; }
+.mc-name { font-size: 14px; font-weight: 600; color: #fafafa; }
+.mc-tag { font-size: 10px; font-weight: 700; letter-spacing: .4px; color: #ff5b8f; background: rgba(255, 91, 143, .16); border-radius: 4px; padding: 2px 5px; }
+.mc-up { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; color: #6d8dff; background: rgba(109, 141, 255, .16); border-radius: 5px; padding: 2px 6px; }
+.mc-vip { font-size: 12px; color: #ff5b8f; }
+.mc-check { margin-left: auto; font-style: normal; font-size: 13px; color: #fafafa; }
+.mc-desc { display: block; margin-top: 4px; font-size: 12px; line-height: 1.55; color: #8b8b93; }
+.gp-pop .mcard.dis { cursor: not-allowed; }
+.gp-pop .mcard.dis:hover { background: none; }
+.gp-pop .mcard.dis .mc-name { color: #5f5f66; }
+.gp-pop .mcard.dis .mc-desc { color: #4f4f56; }
+.gp-pop .mcard.dis .mc-vip { color: #b8496f; }
+/* ---------- 提示词里打 @ 弹出的「素材引用」那一层（用户 2026-10-23 两张截图） ----------
+   左栏：搜索框 + 「素材引用」+ 图片/视频/文本三行（每行右边一个 ›）；滑到哪一行，
+   右边就开出那一类的卡片（封面 + 名字）。子菜单是这一层的**孩子**、靠 CSS 甩到右边：
+   这样"点外面才关"那条判据会把它算成"里面"，点卡片不会被误当成点了外面。 */
+.gp-mpop {
+  position: absolute; z-index: 73; width: 250px; padding: 10px;
+  background: #1f1f1f; border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, .6);
+}
+.mp-search {
+  display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, .12); border-radius: 10px; background: #1a1a1a; color: #6f6f76;
+}
+.mp-search svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; flex: none; }
+.mp-search input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: none;
+  color: #fafafa; font: inherit; font-size: 13.5px;
+}
+.mp-search input::placeholder { color: #6f6f76; }
+.mp-cap { font-size: 12.5px; color: #8a8a92; margin: 12px 2px 7px; }
+.mp-cat {
+  display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 12px;
+  border-radius: 11px; cursor: pointer; color: #fafafa; font-size: 15px;
+}
+.mp-cat:hover, .mp-cat.on { background: #2e2e31; }
+.mp-cat svg { width: 19px; height: 19px; stroke: #d4d4d4; fill: none; stroke-width: 1.6; flex: none; }
+.mp-cat .lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* › 用两道边框画（跟时长那对箭头同一个做法：字符在不同字体下粗细、大小都不稳） */
+.mp-cat em {
+  width: 7px; height: 7px; flex: none;
+  border-top: 1.6px solid #7c7c85; border-right: 1.6px solid #7c7c85; transform: rotate(45deg);
+}
+/* 搜完这一类一张都不剩：整行灰掉（还是能点，进去看得见那句"没有名字带…"） */
+.mp-cat.dis { opacity: .38; }
+.mp-sub {
+  position: absolute; left: calc(100% + 8px); top: 0; width: 262px; max-height: 268px; overflow: auto;
+  padding: 8px; background: #1f1f1f; border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, .6);
+}
+.mp-sub.flip { left: auto; right: calc(100% + 8px); }
+.mp-it { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; cursor: pointer; }
+.mp-it:hover { background: #2e2e31; }
+/* 封面 34 见方：图片挂小图档、视频挂一个不播的 <video> 看首帧、文本给四道横杠（底 #525252、杠纯白，
+   跟参考图那一排同一套） */
+.mp-th {
+  width: 34px; height: 34px; flex: none; overflow: hidden; border-radius: 8px;
+  background: #525252; display: grid; place-items: center; color: #fff;
+}
+.mp-th img, .mp-th video { width: 100%; height: 100%; display: block; object-fit: cover; }
+.mp-th svg { width: 18px; height: 18px; }
+.mp-nm { font-size: 14px; color: #fafafa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-none { padding: 9px 8px; font-size: 12.5px; line-height: 18px; color: #737373; }
+/* ---------- 左右两栏：账号池在左、资产管理在右（整窗布局照用户参考图：Header 通栏 + 左 Sider + 中 Content + 右 sidebar） ---------- */
+/* 两栏宽度用 min(定宽, 34vw)：窗口很窄时（内嵌预览面板、半屏分屏）两边加起来也不会超过 68vw，
+   画布始终还剩 32vw —— 之前写死 292+276，在 532 宽的窗口里画布直接被挤成 0 宽 */
+:root { --pool-w: min(292px, 34vw); --asset-w: min(320px, 38vw); }
+/* 画布和压在它上面的那层浮层用同一套内边距：浮层（右键菜单、生成面板、就地编辑框）都按画布坐标摆，
+   两边不一致就会出现"看得见点不着"。顶栏占满整宽，所以画布从顶栏下面开始。 */
+#stageWrap, #chrome { top: var(--top-h); left: var(--pool-w); right: var(--asset-w); }
+#app.pool-closed #stageWrap, #app.pool-closed #chrome { left: 0; }
+#app.asset-closed #stageWrap, #app.asset-closed #chrome { right: 0; }
+/* 顶栏从 #chrome 里挪到 #app（要通栏），盖住两栏的顶边 */
+#topbar { z-index: 66; }
+.iconbtn.danger { color: var(--danger); }
+
+#accpool {
+  position: absolute; left: 0; top: var(--top-h); bottom: 0; width: var(--pool-w); z-index: 60;
+  display: flex; flex-direction: column; background: #101010; border-right: 1px solid rgba(255, 255, 255, .07);
+}
+#app.pool-closed #accpool { display: none; }
+.pp-head { display: flex; align-items: center; padding: 14px 12px 12px 16px; }
+.pp-head h3 { margin: 0; font-size: 14px; }
+/* 「＋ 添加」挨着标题（用户 2026-10-19），收起那颗仍顶到最右 */
+.pp-add {
+  margin-left: 10px; height: 24px; padding: 0 9px; border-radius: 7px; border: 1px solid #2a2a2a;
+  background: #1c1c1f; color: #d4d4d4; font: inherit; font-size: 12px; cursor: pointer;
+}
+.pp-add:hover { color: #fff; background: #26262b; border-color: #3a3a3a; }
+.pp-collapse {
+  margin-left: auto; width: 26px; height: 26px; border-radius: 7px; border: 1px solid #2b2b2b;
+  background: transparent; color: #909090; font: inherit; font-size: 14px; line-height: 1; cursor: pointer;
+}
+.pp-collapse:hover { color: #fff; background: #1f1f1f; }
+.pp-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px 10px; }
+.pp-tab {
+  height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid #262626; background: transparent;
+  color: #909090; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+}
+.pp-tab i { font-style: normal; font-size: 10px; color: #63636b; }
+.pp-tab:hover { color: #d4d4d4; }
+/* 选中那颗分类钮跟资产管理那一栏同一副长相（紫底白字），两栏读着是一套东西 */
+.pp-tab.on { background: #5b5bf0; border-color: #5b5bf0; color: #fff; }
+.pp-tab.on i { color: rgba(255, 255, 255, .78); }
+.pp-list { flex: 1; overflow: auto; padding: 0 10px 10px; display: flex; flex-direction: column; gap: 10px; }
+/* 账号卡片：整栏布局照右边那扇「资产管理」—— 一颗颗圆角卡、选中描蓝边（用户 2026-10-19 指名参考它）。
+   整张卡都是"点一下开 / 合豆包页面"的热区，右键才露「重命名 / 删除」 */
+.pp-card {
+  display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: #17171a;
+  border: 1px solid #232326; cursor: pointer;
+}
+.pp-card.sel { border-color: #4d6dff; background: rgba(77, 109, 255, .10); }
+/* 账号编号：同一个平台各数各的（豆包 01、02…） */
+.pp-no {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
+  border: 1px solid #2a2a2a; background: #101013; color: #a1a1a1; font-size: 12px; font-weight: 600;
+}
+.pp-body { flex: 1; min-width: 0; }
+/* 名字那一行：名字（长了截断）+「当前使用」那颗标记并排，标记不参与截断 */
+.pp-nmrow { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pp-nm { min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-cur { flex: none; font-size: 10.5px; color: #9fb0ff; }
+/* 「登录状态：登录 / 未登录」这一行右边就是那颗展开 / 收纳（截图绿框那一块） */
+.pp-login { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 11px; color: #73737b; }
+.pp-login b { font-weight: 600; }
+.pp-login b.in { color: #3ec46d; }
+/* 未登录 = 灰（用户 2026-10-22 01:50 定的：这一格不是报错，只是状态；绿色才是"登录着"） */
+.pp-login b.out { color: #8b8b93; }
+.pp-login b.unk { color: #63636b; }
+.pp-inp {
+  width: 100%; box-sizing: border-box; height: 24px; padding: 0 6px; border-radius: 6px;
+  border: 1px solid #3a3a3a; background: #0d0d10; color: #fafafa; font: inherit; font-size: 12.5px;
+}
+/* 右键那张卡才浮出来的两个操作（平时藏着，DOM 里一直在 —— 自测要量"看得见"的） */
+.pp-ops { display: none; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.pp-card.menu .pp-ops { display: flex; }
+/* 指示灯跟那颗展开 / 收纳在同一行（用户 2026-10-19 第二轮："保持一个水平"）—— 两颗都在 .pp-login 里 */
+.pp-lamp {
+  flex: none; width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 1px solid #22261f; cursor: pointer;
+  background: radial-gradient(circle at 35% 32%, #7dffa8, #23a04a 62%, #0f5a26);
+  box-shadow: 0 0 8px rgba(62, 196, 109, .75);
+}
+.pp-lamp.off {
+  border-color: #26262a; background: radial-gradient(circle at 35% 32%, #4a4a52, #2a2a30 62%, #1c1c20);
+  box-shadow: none;
+}
+.pp-exp {
+  margin-left: auto; flex: none; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid #2a2a2a;
+  background: #1c1c1f; color: #d4d4d4; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap;
+}
+.pp-exp:hover { color: #fff; background: #26262b; }
+.pp-exp.on { border-color: #3f52a0; background: rgba(77, 109, 255, .16); color: #cdd8ff; }
+.pp-mini { height: 20px; padding: 0 7px; border-radius: 6px; border: 1px solid #2a2a2a; background: transparent; color: #a1a1a1; font: inherit; font-size: 11px; cursor: pointer; }
+.pp-mini:hover { color: #fff; background: #24242a; }
+.pp-mini.danger:hover { color: #ff8a95; background: rgba(255, 91, 107, .14); }
+.pp-empty { padding: 22px 10px; color: #73737b; font-size: 12px; line-height: 1.9; }
+.pp-foot { padding: 10px 12px 12px; border-top: 1px solid rgba(255, 255, 255, .07); }
+.pp-count { margin-bottom: 8px; color: #73737b; font-size: 11.5px; }
+.pp-acts { display: flex; gap: 6px; }
+.pp-acts .iconbtn { flex: 1; background: #1c1c1f; border: 1px solid #2a2a2a; color: #d4d4d4; }
+.pp-acts .iconbtn:hover { background: #26262b; color: #fff; }
+
+#poolTab {
+  position: absolute; left: 0; top: 56px; z-index: 61; display: none; height: 30px; padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, .08); border-left: 0; border-radius: 0 8px 8px 0;
+  background: #141414; color: #909090; font: inherit; font-size: 12px; cursor: pointer;
+}
+#poolTab:hover { color: #fff; }
+#app.pool-closed #poolTab { display: block; }
+
+/* ---------- 资产管理：常驻画布右侧（素材清单） ---------- */
+#assets {
+  position: absolute; right: 0; top: var(--top-h); bottom: 0; width: var(--asset-w); z-index: 60;
+  display: flex; flex-direction: column; background: #101010; border-left: 1px solid rgba(255, 255, 255, .07);
+}
+#app.asset-closed #assets { display: none; }
+.as-head { display: flex; align-items: center; gap: 8px; padding: 14px 12px 10px 16px; }
+.as-head h3 { margin: 0; font-size: 14px; }
+.as-collapse {
+  margin-left: auto; width: 26px; height: 26px; border-radius: 7px; border: 1px solid #2b2b2b;
+  background: transparent; color: #909090; font: inherit; font-size: 14px; line-height: 1; cursor: pointer;
+}
+.as-collapse:hover { color: #fff; background: #1f1f1f; }
+.as-tools { padding: 0 12px 8px; }
+/* 五颗筛选钮排不下就换行（面板窄的时候不至于溢出到看不见） */
+.as-seg { display: flex; gap: 4px; flex-wrap: wrap; }
+.as-seg button {
+  height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid #262626; background: transparent;
+  color: #909090; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.as-seg button:hover { color: #d4d4d4; }
+/* 选中那颗照参考图：实底蓝紫 + 白字（原来是灰底，看着像没选中） */
+.as-seg button.on { background: #5b5bf0; border-color: #5b5bf0; color: #fff; }
+.as-seg button.on:hover { color: #fff; }
+/* 搜索框单独一行，占满这一栏的宽（以前挤在筛选钮右边，字都放不下） */
+.as-srow { padding: 0 12px 10px; }
+.as-search {
+  width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid #262626;
+  background: #171719; color: #fafafa; font: inherit; font-size: 12px;
+}
+.as-search:focus { outline: none; border-color: #3a3a3a; }
+.as-list { flex: 1; overflow: auto; padding: 0 10px 10px; display: flex; flex-direction: column; gap: 10px; }
+/* 每条前面一颗勾（参考图：勾在卡片最左边、跟缩略图上下居中）。用原生 checkbox，点它不牵动别的动作 */
+.as-pick { flex: none; align-self: center; display: flex; cursor: pointer; }
+.as-pick input { width: 17px; height: 17px; margin: 0; accent-color: #5b5bf0; cursor: pointer; }
+/* 那一排：全选 / 已选几条 / 下载（没勾任何一条时它是灰的） */
+.as-bar { display: flex; align-items: center; gap: 6px; padding: 0 12px 10px; }
+.as-sel {
+  flex: 1; min-width: 0; text-align: right; color: #6f6f77; font-size: 11px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.as-mini.dl[disabled] { color: #4d4d54; cursor: default; }
+.as-mini.dl[disabled]:hover { background: transparent; }
+.as-mini.dl:not([disabled]) { border-color: #3f52a0; background: rgba(77, 109, 255, .16); color: #cdd8ff; }
+/* 卡片照参考图：勾 · 大缩略图（角上标类型）· 名字 / 尺寸 / 来源胶囊 / 动作一排靠右 */
+.as-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: #17171a;
+  border: 1px solid #232326;
+}
+.as-row.on { border-color: #4d6dff; background: rgba(77, 109, 255, .10); }
+.as-thumb {
+  position: relative; width: 86px; height: 86px; flex: none; border-radius: 14px; overflow: hidden;
+  background: #212124; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit;
+}
+.as-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.as-thumb .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #6b6b72; font-size: 11px; }
+/* 参考图截图2 那颗：底部居中、字大，写的是来源 导入 / 生成，**不加粗**（用户 2026-10-17 说的）。
+   底下压一条**浅黑遮罩**（用户 2026-10-17 指名要浅黑，不是蓝）：贴着缩略图底边、通栏、半透黑。 */
+.as-thumb .tag {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 0 5px; text-align: center;
+  background: rgba(0, 0, 0, .45); color: #fff; font-size: 14px; font-weight: 400;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .5);
+}
+.as-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.as-nm { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-meta { font-size: 11.5px; color: #8a8a92; line-height: 1.45; }
+.as-acts { display: flex; gap: 14px; flex-wrap: wrap; justify-content: flex-end; margin-top: 2px; }
+/* 动作是"无边框的文字"（参考图那样），不是三颗小方钮 */
+.as-lnk {
+  height: auto; padding: 2px 0; border: 0; background: transparent;
+  color: #a1a1a1; font: inherit; font-size: 12px; cursor: pointer;
+}
+.as-lnk:hover { color: #fff; }
+.as-mini {
+  height: 20px; padding: 0 7px; border-radius: 6px; border: 1px solid #2a2a2a; background: transparent;
+  color: #a1a1a1; font: inherit; font-size: 11px; cursor: pointer;
+}
+.as-mini:hover { color: #fff; background: #24242a; }
+.as-empty { padding: 22px 12px; color: #73737b; font-size: 12px; line-height: 1.9; }
+.as-foot { padding: 10px 12px 12px; border-top: 1px solid rgba(255, 255, 255, .07); color: #73737b; font-size: 11.5px; line-height: 1.7; }
+
+/* 收起状态没有栏外页签：展开只靠画布右下角那条「资产管理」（#hud） */
+/* 资产管理开着时，登录窗口别压在它上面 */
+#app:not(.asset-closed) #accdrawer { max-width: calc(100% - var(--pool-w) - var(--asset-w) - 26px); }
+
+/* 登录窗口：紧贴账号管理器那一条、跟它一样高（用户 2026-10-19）。
+   左边两颗角是直角（贴着一边不留缝、也不描边），右边两颗仍保持原来的圆角。
+   ⚠ 宽度比原来那条**收短 132px**（用户 11-01 18:2x 点名）：他那台 2560 宽的窗口上原来这条是
+   39vw = 998px，而豆包那一页在 998 的视口里正文只排到 866px，右边 132px 是它自己的白底空条
+   （他拿橙框圈出来量的那一条）—— 收掉这 132 之后右沿就贴着内容，不再空一条。
+   上下限也跟着各减 132（760→628、1080→948），保持"同一条规则、整体窄 132"。 */
+#accdrawer {
+  position: absolute; left: var(--pool-w); top: var(--top-h); bottom: 0;
+  width: clamp(628px, calc(39vw - 132px), 948px); max-width: calc(100% - var(--pool-w));
+  z-index: 64; display: none; flex-direction: column;
+  background: #141414; border: 1px solid rgba(255, 255, 255, .08); border-left: 0;
+  border-radius: 0 14px 14px 0;
+  overflow: hidden; box-shadow: 0 20px 60px rgba(0, 0, 0, .65);
+}
+#app.pool-closed #accdrawer { left: 0; max-width: 100%; }
+#accdrawer.on { display: flex; }
+.dw-head { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid rgba(255, 255, 255, .07); font-size: 13px; font-weight: 600; flex: none; }
+.dw-acts { margin-left: auto; display: flex; gap: 6px; }
+.dw-acts .iconbtn { background: #1c1c1f; border: 1px solid #2a2a2a; color: #d4d4d4; }
+.dw-acts .iconbtn:hover { background: #26262b; color: #fff; }
+.dw-acts .iconbtn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.dw-note { flex: none; padding: 8px 14px; border-bottom: 1px solid rgba(255, 255, 255, .07); background: rgba(242, 201, 76, .07); color: #b39a52; font-size: 11.5px; }
+.dw-frame { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #fff; }
+/* 每一扇网页账号的页**待在自己那一格里**（账号池 pageHost），元素永远不搬：搬一次 Electron 就换
+   网页进程、页面重新加载（2026-11-03 自测实测：guest 号 62 → 64、页里的变量没了），正在等图那一单
+   会当场「没找到网页窗口」。所以"显示 / 寄养"只改这一格的位置：pp-show = 贴到抽屉那块盒子上，
+   没有 pp-show = 贴回屏幕外（还在跑，只是看不见）。抽屉是 z-index 64，页要正好盖在那块盒子上。 */
+.pp-page { position: fixed; overflow: hidden; background: #141414; z-index: 1; pointer-events: none; }
+.pp-page.pp-show { z-index: 65; pointer-events: auto; border-radius: 0 0 0 14px; }
+/* 别给 webview 设 display：Electron 靠自己的 inline-flex + 影子 iframe 撑高度，覆盖会把页面压成 150px */
+.dw-frame iframe, .pp-page iframe { display: block; width: 100%; height: 100%; border: 0; }
+/* 冷加载那一页时压在上面的第一帧（点开就有字，不用盯一块白；dom-ready / 加载完就摘，见 accountPool.loadHint） */
+.dw-loading { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px;
+  align-items: center; justify-content: center; background: #17171b; color: #d4d4d4;
+  font-size: 13px; text-align: center; padding: 0 18px; }
+.dw-loading b { color: #fafafa; font-weight: 600; }
+.dw-loading span { color: #8b8b93; font-size: 11.5px; }
+.dw-info { padding: 22px 26px; color: #909090; font-size: 13px; line-height: 1.9; overflow: auto; }
+.dw-info p { margin: 0 0 10px; }
+.pp-dim { color: #63636b; font-size: 12px; }
+.pp-form { display: flex; flex-direction: column; height: 100%; }
+.pp-formbody { padding: 20px 24px 24px; overflow: auto; }
+.pp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pp-grid label { display: block; color: #909090; font-size: 11.5px; }
+.pp-grid .wide { grid-column: 1 / -1; }
+.pp-grid .chk { display: flex; align-items: center; gap: 7px; color: #c8c8c8; font-size: 12.5px; }
+.pp-grid input, .pp-grid select, .pp-grid textarea {
+  display: block; width: 100%; margin-top: 5px; height: 32px; padding: 0 9px; border-radius: 8px;
+  border: 1px solid #2b2b2b; background: #18181b; color: #fafafa; font: inherit; font-size: 12.5px;
+}
+.pp-grid textarea { height: auto; padding: 8px 9px; line-height: 1.6; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+.pp-grid input:focus, .pp-grid select:focus, .pp-grid textarea:focus { outline: none; border-color: var(--accent); }
+.pp-grid input[type="checkbox"] { width: 15px; height: 15px; margin: 0; padding: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.pp-tip { margin: 14px 0 0; color: #73737b; font-size: 11.5px; line-height: 1.8; }
+.pp-tip code { background: #1a1a1d; padding: 1px 5px; border-radius: 4px; color: #b8c4ff; font-size: 11px; }
+.dw-acts .iconbtn.rec { background: rgba(255,91,107,.18); border-color: #ff5b6b; color: #ff9aa5; }
+
+/* ---------- 「我的项目」首页（打开软件的第一屏） ----------
+   尺寸全部按参考截图量出来的 CSS px（截图 150% 缩放 → 除以 1.5）：
+   卡片 272×215、封面 248×140（16:9）、格间距 16。页头原本 96 高，2026-10-21 用户要整屏再往下挪 24
+   → 120（挪内容块本身最稳：页头是 sticky 的，只给它加 margin 的话，一滚上去就露出身后的卡片）。
+   两张截图一个窄窗口一个宽窗口，卡片却一样大 —— 因为内容块是**定宽 1424（正好 5 列 + 4 道间距）居中**，
+   不是贴左边留 60 的通栏（宽那张左右各空出 562，量的就是这个）。 */
+#projhome {
+  position: fixed; inset: 0; z-index: 120; display: none;
+  background: #0a0a0a; color: var(--text); overflow-y: auto; overflow-x: hidden;
+}
+#projhome.on { display: block; }
+.ph-head {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  width: min(1424px, 100% - 48px); margin: 0 auto; background: #0a0a0a;
+  /* 内容带还是那 96（标题 / 那排工具在原位置相对居中），上面多垫 24 —— 整屏一起往下挪 24，
+     标题和卡片挪的是同一个量。content-box 是让 padding 真加在 96 之外（全局是 border-box）。 */
+  box-sizing: content-box; height: 96px; padding-top: 24px;
+}
+.ph-crumb { font-size: 20px; font-weight: 600; color: #fff; display: flex; align-items: baseline; gap: 9px; white-space: nowrap; }
+.ph-crumb span { cursor: pointer; }
+.ph-crumb span:hover { color: #d6d6d6; }
+.ph-crumb i { color: #4d4d4d; font-style: normal; font-size: 17px; }
+.ph-crumb b { font-weight: 600; }
+.ph-tools { display: flex; align-items: center; gap: 10px; }
+.ph-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 13px;
+  border: 1px solid #353535; border-radius: 999px; background: transparent;
+  color: #dcdcdc; font-size: 14px; line-height: 1; cursor: pointer; white-space: nowrap;
+}
+.ph-pill:hover { border-color: #4d4d4d; color: #fff; }
+.ph-ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ph-search {
+  display: flex; align-items: center; gap: 7px; width: 280px; height: 32px; padding: 0 13px;
+  border-radius: 999px; background: #161616; color: #6b6b6b;
+}
+.ph-search:focus-within { background: #1c1c1c; }
+.ph-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: #eaeaea; font: inherit; font-size: 14px; }
+.ph-search input::placeholder { color: #6b6b6b; }
+.ph-pick { display: none; }
+#projhome.haspick .ph-pick {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 13px; cursor: pointer;
+  border: 1px solid #353535; border-radius: 999px; color: #dcdcdc; font-size: 14px; white-space: nowrap;
+}
+#projhome.haspick .ph-pick:hover { border-color: #4d4d4d; color: #fff; }
+#projhome.haspick .ph-pick.danger { border-color: #5a2d33; color: #ff8f9b; }
+
+.ph-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, 272px); gap: 16px;
+  justify-content: start; width: min(1424px, 100% - 48px); margin: 0 auto; padding-bottom: 8px;
+}
+.ph-card {
+  position: relative; width: 272px; height: 215px; padding: 12px;
+  display: flex; flex-direction: column; border-radius: 14px; cursor: pointer;
+  transition: transform .16s ease, background .16s ease, box-shadow .16s ease;
+}
+.ph-proj { background: #171717; }
+.ph-proj:hover { background: #1d1d1d; transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0, 0, 0, .5); }
+.ph-cv {
+  flex: none; height: 140px; border-radius: 10px; overflow: hidden; background: #262626;
+  display: flex; align-items: center; justify-content: center;
+}
+.ph-cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph-ph { width: 46px; height: 46px; fill: none; stroke: #4d4d4d; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* 这两行的字号、行高、间距全按他 2026-10-21 那张参考图量的（图是 150% 系统缩放截的，物理像素 ÷1.4926 换算成 CSS）：
+   大字 14/18、小字 12/16；封面底→大字顶 10.5；两行**墨顶到墨顶** 22（= 行高 18 + 间距 4）；小字底→卡底 15.3。
+   上一轮他说"大小字相隔 8px"指的是**肉眼看到的字与字之间**那一段（参考图量出来 8.7），不是两个行框之间的 margin。 */
+.ph-nm {
+  margin-top: 10.5px; font-size: 14px; line-height: 18px; color: #f5f5f5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ph-tm { margin-top: 4px; font-size: 12px; line-height: 16px; color: #7f7f7f; }
+.ph-dir { background: transparent; padding: 0 14px; }
+.ph-dir:hover { transform: translateY(-2px); }
+.ph-fd { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; }
+.fd-tab { position: absolute; left: 0; top: 0; width: 46%; height: 48px; background: #262626; border-radius: 12px 12px 0 0; }
+.fd-body {
+  position: absolute; left: 0; right: 0; top: 41px; bottom: 0; border-radius: 12px;
+  background: linear-gradient(180deg, #3a3a3a 0%, #2b2b2b 58%, #232323 100%);
+}
+/* 文件夹卡没有那 12px 的上内缩，名字要落在跟项目卡**同一行**的位置上：12 + 140 + 10.5 = 162.5 */
+.ph-dir .ph-nm { position: relative; margin-top: 162.5px; }
+.ph-dir .ph-tm { position: relative; }
+.ph-new {
+  align-items: center; justify-content: center; gap: 12px; padding: 0;
+  background: #171717; border: 1px dashed #3b3b3b;
+}
+.ph-new:hover { border-color: #5c5c5c; background: #1d1d1d; }
+.ph-plus { font-size: 26px; font-weight: 300; line-height: 1; color: #c9c9c9; }
+.ph-newtx { font-size: 14px; color: #9a9a9a; }
+.ph-box {
+  display: none; position: absolute; top: 10px; right: 10px; width: 20px; height: 20px; z-index: 2;
+  border: 1.5px solid #6a6a6a; border-radius: 999px; background: rgba(8, 8, 8, .62);
+}
+#projhome.multi .ph-card:not(.ph-new) .ph-box { display: block; }
+.ph-card.on { outline: 2px solid #fff; outline-offset: -1px; }
+.ph-card.on .ph-box { background: #fff; border-color: #fff; }
+.ph-card.on .ph-box::after {
+  content: ''; position: absolute; left: 5px; top: 4px; width: 8px; height: 4px;
+  border: 2px solid #0a0a0a; border-top: 0; border-right: 0; transform: rotate(-45deg);
+}
+.ph-foot {
+  width: min(1424px, 100% - 48px); margin: 0 auto;
+  padding: 24px 0 40px; text-align: center; font-size: 13px; color: #666;
+}
+#phmenu {
+  position: fixed; z-index: 130; display: none; min-width: 152px; padding: 5px;
+  background: #1c1c1e; border: 1px solid #303034; border-radius: 10px; box-shadow: var(--shadow);
+}
+.phm-i {
+  display: block; width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 7px;
+  background: none; color: #e6e6e6; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.phm-i:hover { background: #2b2b2f; }
+.phm-i.danger { color: #ff8f9b; }
+.phm-sep { height: 1px; margin: 4px 6px; background: #2e2e32; }
+.ph-rename {
+  width: 100%; height: 22px; padding: 0 5px; border: 1px solid var(--accent); border-radius: 5px;
+  background: #0f0f0f; color: #fff; font: inherit; font-size: 15px; outline: none;
+}
+
+/* ---------- 就地改名：盖在名字上的透明输入框 ----------
+   参考截图：没有白底也没有边框，只有那几个字，选中是那道 #0236a0 的蓝；
+   类型图标和铅笔在这一帧让开（渲染器读 opts.nameEditing 不画那一行）。 */
+#renameBox {
+  position: absolute; z-index: 72; display: none;
+  margin: 0; padding: 0 1px; border: 0; outline: 0; background: transparent;
+  color: #ffffff; font-weight: 600; font-family: inherit; letter-spacing: 0;
+  white-space: pre; overflow: hidden; cursor: text;
+  user-select: text; -webkit-user-select: text;
+}
+#renameBox::selection { background: #0236a0; color: #ffffff; }
+
+/* ---------- 设置（模型API / 数据目录 / 关于） ----------
+   居中一块对话框 + 左边一页一钮；点面板外面（遮罩）收回，和生成面板那个大编辑窗一个手感。
+   颜色跟着「我的项目」那一屏：页底压暗、卡片 #171717、分隔 #262626、次要文字 #7a7a7a。 */
+#settings {
+  position: fixed; inset: 0; z-index: 125; display: none; padding: 24px;
+  background: rgba(6, 6, 8, .62);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  align-items: center; justify-content: center;
+}
+#settings.on { display: flex; }
+.st-box {
+  /* 宽高照用户 2026-10-16 那张参考图钉死：截图 1467x1122 物理像素，屏幕缩放 150%，
+     量到那块面板本身是 1442x1109 物理 = 961x739 CSS —— 取整 960x740。
+     窗口比它还小的时候靠 max-* 兜住，让里面自己滚，别把面板切掉一半。 */
+  width: 960px; height: 740px; max-width: 100%; max-height: 100%;
+  display: flex; flex-direction: column;
+  background: #141414; border: 1px solid #2a2a2a; border-radius: 14px; overflow: hidden;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .6);
+}
+.st-head {
+  display: flex; align-items: center; gap: 10px; padding: 14px 16px;
+  border-bottom: 1px solid #242424; font-size: 15px; font-weight: 600; color: #fafafa;
+}
+.st-x {
+  margin-left: auto; width: 28px; height: 28px; border: 0; border-radius: 7px;
+  background: transparent; color: #a1a1a1; font-size: 18px; line-height: 1; cursor: pointer;
+}
+.st-x:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+.st-main { display: flex; flex: 1; min-height: 0; }
+.st-nav {
+  display: flex; flex-direction: column; gap: 2px; width: 148px; flex: none;
+  padding: 10px; border-right: 1px solid #242424;
+}
+.st-nav button {
+  height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent;
+  color: #a1a1a1; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.st-nav button:hover { background: rgba(255, 255, 255, .05); color: #fafafa; }
+.st-nav button.on { background: #232323; color: #fff; }
+/* 中间那一列（参考图形状）：可搜的列表 + 底部一颗「+ 添加服务商」。
+   数据目录 / 关于没有这一列，整栏收掉，右边铺满（还是原来两栏的样子）。 */
+.st-list {
+  /* 按框宽收：窄窗口里别把右边详情挤成一条缝 */
+  flex: none; width: clamp(170px, 24%, 240px); display: flex; flex-direction: column; gap: 2px;
+  padding: 10px; border-right: 1px solid #242424; overflow-y: auto;
+}
+.st-list.off { display: none; }
+.st-lsrch {
+  flex: none; display: flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 0 8px;
+  background: #1d1d20; border: 1px solid #2e2e33; border-radius: 9px;
+}
+.st-lsrch svg { width: 14px; height: 14px; flex: none; stroke: #8f8f96; fill: none; stroke-width: 1.7; stroke-linecap: round; }
+.st-lsrch input {
+  flex: 1; min-width: 0; height: 30px; border: 0; background: transparent;
+  color: #f0f0f0; font: inherit; font-size: 12.5px; outline: none;
+}
+.st-li {
+  flex: none; display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px;
+  border: 0; border-radius: 9px; background: transparent; color: #d8d8dc;
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.st-li:hover { background: rgba(255, 255, 255, .05); color: #fafafa; }
+.st-li.on { background: #232327; color: #fff; }
+.st-li .st-lt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-li .st-av { width: 26px; height: 26px; }
+/* 停用那条照样列在中间那一列里，只是暗着 —— 抹掉就再也点不回来了（右上角那颗开关管的就是它） */
+.st-li.off { opacity: .42; }
+.st-ldot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #3ec46d; }
+/* 灰点 = 这家还没从 {地址}/models 拉到过模型（用户 2026-10-16 定的：拉到才绿） */
+.st-ldot.off { background: #4a4a52; }
+.st-ldot.inline { display: inline-block; vertical-align: middle; margin-right: 5px; }
+.st-lip { margin: 6px 2px; font-size: 12px; line-height: 1.7; color: #7a7a7a; }
+.st-btn.wide { width: 100%; justify-content: center; margin-top: 8px; }
+.st-mtitle { flex: 0 1 auto; min-width: 0; font-size: 15px; font-weight: 600; color: #fafafa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 图片/视频模型详情页右上角那颗：写这条是谁家的。原来是绿色"当前用的就是这条"那种状态色，
+   现在它只是个名字（状态色留给绿点），所以做成中性灰、超长省略号（悬上去 title 看全名）。 */
+.st-tagx {
+  flex: none; max-width: 52%; padding: 2px 9px; border: 1px solid #35353b; border-radius: 999px;
+  color: #b0b0b8; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.st-caprow { margin-top: 12px; }
+/* 那三页右上角那颗「这条模型用不用」：照用户 2026-10-18 给的两张开关截图 ——
+   白钮（里面一道小竖杠，杠的颜色 = 轨道那个色）在轨道上左右滑：**开着整条轨道是绿的、钮在右；
+   关掉轨道是灰的、钮在左**。轨道那个灰用软件自己的灰（浅色主题的白灰在深色面板上太扎眼，
+   2026-10-16 定过"布局照图、颜色不抄浅色"）。默认开着（没记 off_类 就是在用）。
+   靠 margin-left:auto 顶到最右，名字才留得下标题旁边。 */
+.st-tg {
+  flex: none; margin-left: auto; position: relative; width: 46px; height: 24px; padding: 0;
+  border: 0; border-radius: 999px; background: #4a4a52; cursor: pointer; transition: background .15s;
+}
+.st-tg .k {
+  position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .45); transition: left .15s;
+}
+.st-tg .k::after {
+  content: ''; position: absolute; left: 9px; top: 5px; width: 2px; height: 10px;
+  border-radius: 1px; background: #4a4a52; transition: background .15s;
+}
+.st-tg.on { background: #24b242; }
+.st-tg.on .k { left: 24px; }
+.st-tg.on .k::after { background: #24b242; }
+.st-body { flex: 1; min-width: 0; overflow: auto; padding: 14px 16px 18px; }
+.st-card {
+  margin-bottom: 12px; padding: 12px 14px; border-radius: 12px;
+  background: #171717; border: 1px solid #262626;
+}
+.st-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13.5px; color: #fafafa; }
+.st-sub { color: #7a7a7a; font-size: 12px; font-weight: 400; }
+.st-kv { display: flex; gap: 10px; font-size: 12.5px; line-height: 1.9; }
+.st-kv > span { width: 92px; flex: none; color: #7a7a7a; }
+.st-kv > tt { min-width: 0; color: #d4d4d4; font-family: inherit; word-break: break-all; }
+.st-kv .st-path { color: #fafafa; }
+.st-kv > tt b { color: #fafafa; }
+.st-warn { color: #ef4444; font-weight: 500; }
+.st-note { margin: 8px 0 0; font-size: 12px; line-height: 1.7; color: #8b8b8b; }
+.st-empty { font-size: 12.5px; line-height: 1.8; color: #a1a1a1; }
+.st-act { display: flex; gap: 8px; margin-top: 10px; }
+.st-btn {
+  flex: none; height: 28px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid #353535; border-radius: 8px;
+  background: transparent; color: #e6e6e6; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.st-btn:hover { border-color: #4a4a4a; background: rgba(255, 255, 255, .07); color: #fff; }
+.st-keys { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: #9a9a9a; }
+.st-keys span { display: inline-flex; align-items: center; gap: 6px; }
+.st-keys tt {
+  padding: 1px 6px; border: 1px solid #333; border-radius: 5px; background: #232323;
+  color: #d4d4d4; font-family: inherit; font-size: 11.5px;
+}
+/* 「生成完成提示音」那一行：字段名在左、下拉在右（跟 .st-kv 一个对齐，读着是一套东西）。
+   color-scheme: dark 让 Windows 那个原生下拉列表也跟着深色，否则弹出来是白底黑字的一块。 */
+.st-selrow { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
+.st-selrow > span { width: 92px; flex: none; color: #7a7a7a; }
+.st-sel {
+  height: 32px; min-width: 220px; max-width: 320px; padding: 0 9px; border-radius: 8px;
+  border: 1px solid #2b2b2b; background: #18181b; color: #fafafa;
+  font: inherit; font-size: 12.5px; outline: none; color-scheme: dark; cursor: pointer;
+}
+.st-sel:focus { border-color: var(--accent); }
+.st-sel option { background: #18181b; color: #fafafa; }
+/* 「提示音」那颗：格子还是那一格，只是右边多一个朝下的小箭头 —— 点开的是「模型下拉」那一套弹层（.gp-pop），
+   不再是浏览器原生的浅色系统菜单（用户 2026-10-21：下拉样式参考下拉模型的弹窗样式） */
+.st-selbtn { display: flex; align-items: center; gap: 8px; text-align: left; }
+.st-selbtn .sb-tx { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-selbtn .sb-ar { flex: none; width: 0; height: 0; border-left: 4px solid transparent;
+  border-right: 4px solid transparent; border-top: 5px solid #9a9aa0; }
+
+/* 模型API 那一屏：一张卡一个接口账号，东西按用户给的参考图摆 ——
+   名字 + 齿轮 ………… 启用开关 /「API 密钥」掩码框（框内眼睛）+ 换钥匙 + 检测 /
+   「API 地址」+ 添加端点，每条一行（框内复制，框外一颗齿轮：设为当前·复制·删都在这儿）/
+   「模型」+ 折叠·搜索·筛选三颗小图标 …… 同步模型 + 单独的加号，下面按前缀分组列模型。
+   颜色跟着软件深色走（用户 2026-10-16 说的：布局照图，不抄浅色）。 */
+.st-api { padding: 14px 16px 16px; }
+/* 标题那一行允许换行：窄窗口里"当前使用 / OpenAI 兼容"这些不能被挤成一竖排字 */
+.st-apih { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.st-apih .st-dim { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 卡头右边那一组：保存 / 删除（用户 2026-10-16 圈的位置），开关跟在它们后面 */
+.st-hacts { flex: none; margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.st-btn.del { color: var(--danger); border-color: #43272c; }
+.st-btn.del:hover { background: rgba(255, 91, 107, .14); border-color: #5a2d33; color: #ff8f9b; }
+/* 有草稿没保存 → 这颗亮起来（蓝）；没改动时它是灰的（.st-btn[disabled] 已经管着） */
+.st-btn.save.hot { border-color: #5f7dff; background: rgba(95, 125, 255, .18); color: #d3dcff; }
+.st-btn.save.hot:hover { background: rgba(95, 125, 255, .3); color: #fff; }
+.st-api.dirty { border-color: #3b456b; }
+.st-lpend { flex: none; font-size: 11px; color: #ffcf7a; }
+.st-name {
+  flex: none; width: 150px; height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px;
+  background: transparent; color: #fafafa; font: inherit; font-size: 14px; font-weight: 600;
+}
+.st-name:hover { border-color: #333; }
+.st-name:focus { border-color: var(--accent); background: #1d1d20; outline: none; }
+.st-dim { color: #737373; font-size: 12px; white-space: nowrap; }
+.st-lab {
+  display: flex; align-items: center; gap: 10px; margin: 14px 0 6px;
+  font-size: 12.5px; color: #a1a1a1;
+}
+.st-link {
+  padding: 0; border: 0; background: transparent; color: #7c9cff;
+  font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.st-link:hover { text-decoration: underline; }
+.st-row { display: flex; align-items: center; gap: 8px; }
+.st-inp {
+  flex: 1; min-width: 0; display: flex; align-items: center;
+  background: #1d1d20; border: 1px solid #2e2e33; border-radius: 9px;
+}
+.st-inp:focus-within { border-color: #4a4a52; }
+.st-inp input {
+  flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 0; background: transparent;
+  color: #f0f0f0; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; outline: none;
+}
+.st-inp input[readonly] { color: #9a9aa2; }
+/* 密钥格聚焦时打点：值还是真值（能改能存），只是看不见内容 —— 用 -webkit-text-security 而不是
+   type=password，免得浏览器弹出"保存这个密码"的管家。要照着核对就点眼睛。 */
+.st-inp input.sec { -webkit-text-security: disc; letter-spacing: .5px; }
+.st-ic2 {
+  flex: none; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 8px; background: transparent; color: #8f8f96; cursor: pointer;
+}
+.st-ic2:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+.st-ic2 svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.st-ic2.in { width: 28px; height: 28px; margin-right: 3px; }
+.st-ic2.act { color: #7c9cff; background: rgba(124, 156, 255, .16); }
+.st-baserow { margin-bottom: 6px; }
+/* 「模型」那一排工具：左边三个小图标，右边同步 + 加号 */
+.st-mtool { margin-top: 4px; }
+.st-mtool .st-lab { margin: 0; flex: none; white-space: nowrap; }
+.st-grow { flex: 1; min-width: 0; }
+/* 「同步模型」和那颗「+」在参考图里是一体两段：共边、只在外侧圆角 */
+.st-seg { flex: none; display: inline-flex; }
+.st-seg .st-btn { border-radius: 0; border-right: 0; }
+.st-seg .st-btn:first-child { border-radius: 8px 0 0 8px; }
+.st-seg .st-btn:last-child { border-radius: 0 8px 8px 0; border-right: 1px solid #353535; }
+.st-seg .st-btn:hover + .st-btn, .st-seg .st-btn:hover { border-color: #4a4a4a; }
+.st-btn.sq { width: 28px; padding: 0; justify-content: center; }
+/* 参考图里一个分组是一张自己的圆角小卡：条 + 下面那些模型行都在卡里 */
+.st-grp { margin-top: 8px; border: 1px solid #232327; border-radius: 10px; overflow: hidden; background: #141417; }
+.st-grph {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 0; background: #1b1b1f; color: #e6e6e6;
+  font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.st-grph:hover { background: #202024; }
+.st-grph .st-dim { margin-left: auto; }
+/* 分组条那颗是参考图那种细折线箭头（chevron），不是实心三角：收着朝右、展开朝下 */
+.st-caret { flex: none; width: 16px; height: 16px; display: grid; place-items: center; color: #9a9aa2; }
+.st-caret svg {
+  width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.9;
+  stroke-linecap: round; stroke-linejoin: round; transform: rotate(-90deg); transition: transform .12s;
+}
+.st-caret.open svg { transform: none; }
+.st-mrow { display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px 22px; }
+.st-mrow:hover { background: #1a1a1e; border-radius: 8px; }
+.st-av {
+  flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%;
+  background: #25252a; color: #a1a1a1; font-size: 11.5px; font-weight: 600;
+}
+.st-mid {
+  flex: 1; min-width: 0; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: #e8e8ea; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; outline: none;
+}
+.st-mid:hover { border-color: #333; }
+.st-mid:focus { border-color: var(--accent); background: #1d1d20; }
+.st-pill {
+  flex: none; height: 24px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid #2e2e33; border-radius: 999px; background: transparent; color: #6f6f76;
+  font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.st-pill svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.st-pill.image.on { border-color: #2f7d4f; background: rgba(47, 125, 79, .18); color: #7ee2a8; }
+.st-pill.video.on { border-color: #7c5cff; background: rgba(124, 92, 255, .18); color: #b7a4ff; }
+/* 第三颗「文本」：青一档，跟图片的绿、视频的紫分开（也避开提示词里【参考图N】那个黄） */
+.st-pill.text.on { border-color: #2f7d7d; background: rgba(47, 125, 125, .18); color: #7fe0e0; }
+/* 「图片模型 / 视频模型」那两页上的胶囊只是识别结果：颜色照旧，但点不动 */
+.st-pill[disabled] { cursor: default; }
+.st-msg { margin-top: 10px; font-size: 12px; color: #9ecbff; }
+.st-msg.bad { color: #ff8a95; }
+.st-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.st-btn[disabled] { opacity: .45; cursor: default; }

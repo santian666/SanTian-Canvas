@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<script>
+window.__bt = [{ n: 'HTML 开头', t: Math.round(performance.now()) }];
+window.__btLong = [];
+try {
+  new PerformanceObserver(function (l) {
+    l.getEntries().forEach(function (e) {
+      if (e.duration > 200 && window.__btLong.length < 40) {
+        window.__btLong.push(Math.round(e.startTime) + 'ms起·占' + Math.round(e.duration) + 'ms');
+      }
+    });
+  }).observe({ entryTypes: ['longtask'] });
+} catch (e) { void e; }
+</script>
+<title>SanTian Canvas</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+<script src="src/core/util.js"></script>
+<script src="src/core/recipe.js"></script>
+<script src="src/core/media.js"></script>
+<script src="src/core/camera.js"></script>
+<script src="src/core/prefs.js"></script>
+<script src="src/core/model.js"></script>
+<script src="src/core/videoChrome.js"></script>
+<script src="src/core/history.js"></script>
+<script src="src/core/storage.js"></script>
+<script src="src/core/projects.js"></script>
+<script src="src/core/renderer.js"></script>
+<script src="src/core/hit.js"></script>
+<script src="src/core/commands.js"></script>
+<script src="src/core/ai.js"></script>
+<script src="src/core/doubaoWeb.js"></script>
+<script src="src/core/museWeb.js"></script>
+<script src="src/core/input.js"></script>
+<script>AC.bt('内核脚本就位');</script>
+<script src="src/ui/contextMenu.js"></script>
+<script src="src/ui/chrome.js"></script>
+<script src="src/ui/genPanel.js"></script>
+<script src="src/ui/groupBar.js"></script>
+<script src="src/ui/accountPool.js"></script>
+<script src="src/ui/assets.js"></script>
+<script src="src/ui/projectsHome.js"></script>
+<script src="src/ui/settings.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>
