@@ -35,7 +35,7 @@
       /* 那个 1e-6 不是凑数的：正好压在边框上的点，屏幕↔世界来回一趟会带出浮点零头，
          差多少取决于当前缩放和视口宽 —— 于是"角点算不算在卡片里"会随窗口大小翻面
          （右栏从 276 改到 320 就把自测里那条角上判据翻红了）。边框本来就该算在卡片内。 */
-      const order = doc.hitOrder();
+      const order = AC.SpatialIndex ? AC.SpatialIndex.queryPoint(doc, w.x, w.y, p) : doc.hitOrder();
       const allowFrame = opts && opts.allowFrame;
       for (const n of order) {
         if (n.hidden) continue;
@@ -47,6 +47,17 @@
         if (f.type === 'frame' && !f.hidden && AC.pointInRect(w.x, w.y, f)) return f;
       }
       return null;
+    }
+
+    nodesInRect(rect) {
+      const doc = this.app.doc;
+      const cand = AC.SpatialIndex ? AC.SpatialIndex.queryRect(doc, rect) : doc.nodes;
+      const out = [];
+      for (let i = 0; i < cand.length; i++) {
+        const n = cand[i];
+        if (!n.hidden && AC.rectsOverlap(n, rect)) out.push(n);
+      }
+      return out;
     }
 
     /** 热区 = 角点上原来那个 8px 方框 + 看得见的那段白弧（画出来就必须点得着）。

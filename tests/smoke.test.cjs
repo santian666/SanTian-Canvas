@@ -1,0 +1,493 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+const { pathToFileURL } = require('url');
+
+const ROOT = path.resolve(__dirname, '..');
+
+let passed = 0;
+let failed = 0;
+const asyncTests = [];
+
+function test(name, fn) {
+  try {
+    const res = fn();
+    if (res && typeof res.then === 'function') {
+      asyncTests.push({ name, promise: res });
+    } else {
+      passed++;
+      console.log('  PASS', name);
+    }
+  } catch (err) {
+    failed++;
+    console.error('  FAIL', name, '\n   ', err && err.stack ? err.stack : err);
+  }
+}
+
+// =========================================================================
+// 1. Backend CommonJS Unit Tests (bootGuard, security, projectsStore, media)
+// =========================================================================
+
+const bootGuard = require(path.join(ROOT, 'bootGuard.cjs'));
+const security = require(path.join(ROOT, 'main', 'security.cjs'));
+const { createProjectsStore } = require(path.join(ROOT, 'main', 'projectsStore.cjs'));
+const mediaBackend = require(path.join(ROOT, 'main', 'media.cjs'));
+
+test('bootGuard blocks inspect / remote debugging / NODE_OPTIONS injection', () => {
+  assert.strictEqual(bootGuard({ argv: ['SanTian.exe'], execArgv: [], env: {} }).拒, false);
+  assert.strictEqual(bootGuard({ argv: ['SanTian.exe', '--inspect=9229'], execArgv: [], env: {} }).拒, true);
+  assert.strictEqual(bootGuard({ argv: ['SanTian.exe'], execArgv: ['--inspect-brk'], env: {} }).拒, true);
+  assert.strictEqual(bootGuard({ argv: ['SanTian.exe'], execArgv: [], env: { NODE_OPTIONS: '--require ./x.js' } }).拒, true);
+  assert.strictEqual(bootGuard({ argv: ['C:\\Program Files\\SanTian\\SanTian.exe'], execArgv: [], env: { NODE_OPTIONS: '--max-old-space-size=4096' } }).拒, false);
+});
+
+test('main/security.cjs enforces main window + file:// root origin on IPC', () => {
+  const mainWc = { id: 1 };
+  const guestWc = { id: 2 };
+  const wins = [{ __acMain: true, webContents: mainWc }];
+  const rootUrl = pathToFileURL(path.join(ROOT, 'index.html')).toString();
+
+  assert.strictEqual(
+    security.isMainSender({ sender: mainWc, senderFrame: { url: rootUrl } }, () => wins, ROOT),
+    true
+  );
+  assert.strictEqual(
+    security.isMainSender({ sender: guestWc, senderFrame: { url: rootUrl } }, () => wins, ROOT),
+    false
+  );
+  assert.strictEqual(
+    security.isMainSender({ sender: mainWc, senderFrame: { url: 'https://www.doubao.com/' } }, () => wins, ROOT),
+    false
+  );
+  assert.strictEqual(
+    security.isMainSender({ sender: mainWc, senderFrame: { url: 'file:///C:/other/evil.html' } }, () => wins, ROOT),
+    false
+  );
+
+  const handlers = {};
+  const fakeIpc = {
+    handle: (ch, fn) => { handlers[ch] = fn; },
+    on: (ch, fn) => { handlers[ch] = fn; }
+  };
+  const guards = security.createIpcGuards(fakeIpc, () => wins, ROOT);
+  guards.handleMain('desktop:testPing', () => 'pong');
+
+  return Promise.all([
+    handlers['desktop:testPing']({ sender: mainWc, senderFrame: { url: rootUrl } }).then((v) => assert.strictEqual(v, 'pong')),
+    handlers['desktop:testPing']({ sender: guestWc, senderFrame: { url: rootUrl } }).then(
+      () => { throw new Error('Should have rejected unauthorized sender'); },
+      (err) => { assert.match(String(err.message), /unauthorized sender/i); }
+    )
+  ]);
+});
+
+test('main/projectsStore.cjs atomic write, .bak corrupt recovery, remove, listKeys', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'santian-store-'));
+  try {
+    const store = createProjectsStore(tmp);
+    await store.writeAtomic('ac.projects.v1', JSON.stringify({ items: [{ id: 'p1', kind: 'proj', name: 'A' }] }));
+    const r1 = store.readSync('ac.projects.v1');
+    assert.strictEqual(r1.ok, true);
+    assert.strictEqual(r1.fromBak, false);
+    assert.strictEqual(JSON.parse(r1.value).items[0].name, 'A');
+
+    // Second write rotates A into .bak
+    await store.writeAtomic('ac.projects.v1', JSON.stringify({ items: [{ id: 'p1', kind: 'proj', name: 'B' }] }));
+    const primaryFile = store.keyToFile('ac.projects.v1');
+    // Corrupt primary JSON
+    fs.writeFileSync(primaryFile, '{broken_json', 'utf8');
+    const recovered = store.readSync('ac.projects.v1');
+    assert.strictEqual(recovered.ok, true);
+    assert.strictEqual(recovered.fromBak, true);
+    assert.strictEqual(JSON.parse(recovered.value).items[0].name, 'A');
+
+    // Safe key sanitization prevents path traversal
+    const evilFile = store.keyToFile('../../../../Windows/System32');
+    assert.strictEqual(path.dirname(evilFile), store.projectsDir);
+
+    await store.writeAtomic('ac.canvas.p.p1', JSON.stringify({ nodes: [], edges: [] }));
+    const keys = store.listKeys();
+    assert.ok(keys.some((k) => k.name === 'manifest.json'));
+    assert.ok(keys.some((k) => k.name.startsWith('doc_')));
+
+    store.remove('ac.canvas.p.p1');
+    assert.strictEqual(store.readSync('ac.canvas.p.p1').value, null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('main/media.cjs scanOrphansInDir & pruneOrphansInDir enforce safety & accuracy', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'santian-media-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'r-keep1.png'), Buffer.alloc(100, 1));
+    fs.writeFileSync(path.join(tmp, 'r-keep1.t.jpg'), Buffer.alloc(40, 2));
+    fs.writeFileSync(path.join(tmp, 'r-orphan1.png'), Buffer.alloc(250, 3));
+    fs.writeFileSync(path.join(tmp, 'r-orphan1.t.png'), Buffer.alloc(30, 4));
+    fs.writeFileSync(path.join(tmp, 'unrelated-note.txt'), 'keep me');
+
+    const scan = mediaBackend.scanOrphansInDir(tmp, ['med://keep1.png'], 0);
+    assert.strictEqual(scan.totalFiles, 5);
+    assert.strictEqual(scan.orphanCount, 2);
+    assert.strictEqual(scan.orphanBytes, 280);
+    const orphanNames = scan.files.map((f) => f.name).sort();
+    assert.deepStrictEqual(orphanNames, ['r-orphan1.png', 'r-orphan1.t.png']);
+
+    const pruneRes = await mediaBackend.pruneOrphansInDir(
+      tmp,
+      ['r-orphan1.png', '../evil.png', 'unrelated-note.txt'],
+      null
+    );
+    assert.strictEqual(pruneRes.removed, 1);
+    assert.strictEqual(pruneRes.freedBytes, 250);
+    assert.strictEqual(pruneRes.errors.length, 2);
+    assert.strictEqual(fs.existsSync(path.join(tmp, 'r-keep1.png')), true);
+    assert.strictEqual(fs.existsSync(path.join(tmp, 'r-keep1.t.jpg')), true);
+    assert.strictEqual(fs.existsSync(path.join(tmp, 'unrelated-note.txt')), true);
+    assert.strictEqual(fs.existsSync(path.join(tmp, 'r-orphan1.png')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// =========================================================================
+// 2. Frontend Browser-Sandbox VM Smoke Tests
+// =========================================================================
+
+function createBrowserSandbox(withDesktopStore) {
+  const lsData = Object.create(null);
+  const localStorage = {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(lsData, k) ? lsData[k] : null),
+    setItem: (k, v) => { lsData[k] = String(v); },
+    removeItem: (k) => { delete lsData[k]; }
+  };
+
+  const fileStoreMem = Object.create(null);
+  const desktop = withDesktopStore ? {
+    isElectron: true,
+    acDev: true,
+    storeReadSync: (k) => ({
+      ok: true,
+      value: Object.prototype.hasOwnProperty.call(fileStoreMem, k) ? fileStoreMem[k] : null,
+      fromBak: false
+    }),
+    storeWriteSync: (k, text) => { fileStoreMem[k] = String(text); return { ok: true }; },
+    storeWrite: (k, text) => { fileStoreMem[k] = String(text); return Promise.resolve({ ok: true }); },
+    storeRemove: (k) => { delete fileStoreMem[k]; return Promise.resolve({ ok: true, removed: 1 }); },
+    recipe: () => Promise.resolve(null),
+    secret: () => ({ ok: false, plain: true, why: 'test' }),
+    evalInDoubao: () => Promise.resolve({ ok: true, result: null }),
+    evalInAccountPage: () => Promise.resolve({ ok: true, result: null })
+  } : null;
+
+  const winObj = {
+    AC: {},
+    localStorage,
+    desktop,
+    location: { href: 'file:///index.html' },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    requestAnimationFrame: (f) => setTimeout(f, 0),
+    devicePixelRatio: 1,
+    innerWidth: 1440,
+    innerHeight: 900,
+    performance: { now: () => Date.now() },
+    document: {
+      createElement: () => ({
+        style: {},
+        classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false },
+        addEventListener: () => {},
+        appendChild: () => {},
+        setAttribute: () => {},
+        getContext: () => ({
+          measureText: (s) => ({ width: String(s || '').length * 8 }),
+          save: () => {}, restore: () => {}
+        })
+      }),
+      getElementById: () => null,
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      body: { appendChild: () => {} }
+    },
+    Image: function () {},
+    Blob: function (parts, opts) { this.parts = parts; this.type = (opts && opts.type) || ''; },
+    URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
+    AudioContext: null,
+    webkitAudioContext: null
+  };
+  winObj.window = winObj;
+  winObj.self = winObj;
+  winObj.globalThis = winObj;
+
+  const ctx = vm.createContext(winObj);
+  ctx.console = console;
+  ctx.setTimeout = setTimeout;
+  ctx.clearTimeout = clearTimeout;
+  ctx.setInterval = setInterval;
+  ctx.clearInterval = clearInterval;
+
+  const scriptsToLoad = [
+    'src/core/util.js',
+    'src/core/recipe.js',
+    'src/core/media.js',
+    'src/core/camera.js',
+    'src/core/prefs.js',
+    'src/core/model.js',
+    'src/core/spatialIndex.js',
+    'src/core/videoChrome.js',
+    'src/core/history.js',
+    'src/core/storage.js',
+    'src/core/projects.js',
+    'src/core/renderer.js',
+    'src/core/hit.js',
+    'src/core/commands.js',
+    'src/core/ai.js',
+    'src/core/webChannelBase.js',
+    'src/inject/doubaoInject.js',
+    'src/core/doubaoWeb.js',
+    'src/inject/museInject.js',
+    'src/core/museWeb.js',
+    'src/core/channels.js',
+    'src/ui/genPanelMention.js'
+  ];
+
+  for (const rel of scriptsToLoad) {
+    const code = fs.readFileSync(path.join(ROOT, ...rel.split('/')), 'utf8');
+    vm.runInContext(code, ctx, { filename: rel });
+  }
+
+  return { ctx, AC: ctx.AC, lsData, fileStoreMem };
+}
+
+function makeFakeApp(AC) {
+  const doc = new AC.Doc('Test Canvas');
+  const app = {
+    doc,
+    camera: doc.camera,
+    selection: new AC.Selection(),
+    selectedEdges: [],
+    hotEdges: {},
+    measureCtx: { measureText: (s) => ({ width: String(s || '').length * 8 }), font: '' },
+    renderer: { invalidate: () => {}, guides: null },
+    ui: { refresh: () => {}, toast: () => {}, setSavedState: () => {} },
+    editor: { close: () => {}, active: false },
+    onHistoryChange: () => {}
+  };
+  app.history = new AC.History(app);
+  app.storage = new AC.Storage(app);
+  app.hit = new AC.Hit(app);
+  app.cmd = new AC.Cmd(app);
+  return app;
+}
+
+test('AC.History: 35 mutations across keyframes, drag mutation commit, undo/redo, collectRefs', () => {
+  const { AC } = createBrowserSandbox(true);
+  const app = makeFakeApp(AC);
+
+  // Add 35 nodes via history.push (crosses keyframe boundary 15 and 30)
+  for (let i = 0; i < 35; i++) {
+    app.history.push();
+    const n = AC.makeNode('image', i * 100, i * 50, { src: `med://img${i}.png` });
+    app.doc.add(n);
+  }
+  const finalJson = app.history.json();
+  assert.strictEqual(app.doc.nodes.length, 35);
+
+  // Verify delta entries exist in undoStack alongside keyframes
+  assert.ok(app.history.undoStack.some((e) => e && e.kind === 'delta'));
+  assert.ok(app.history.undoStack.some((e) => e && e.kind === 'full'));
+
+  // Direct drag mutation between snapshot() and commit() MUST commit (tests bug fix!)
+  const firstNode = app.doc.nodes[0];
+  app.history.snapshot();
+  firstNode.x += 123;
+  app.history.commit();
+  assert.strictEqual(app.doc.nodes[0].x, 123);
+
+  // No-op snapshot+commit should NOT push duplicate
+  const lenBeforeNoop = app.history.undoStack.length;
+  app.history.snapshot();
+  app.history.commit();
+  assert.strictEqual(app.history.undoStack.length, lenBeforeNoop);
+
+  // Undo drag back to x=0
+  assert.strictEqual(app.history.undo(), true);
+  assert.strictEqual(app.doc.nodes[0].x, 0);
+
+  // Redo drag back to x=123
+  assert.strictEqual(app.history.redo(), true);
+  assert.strictEqual(app.doc.nodes[0].x, 123);
+
+  // Collect refs from history
+  const refs = app.history.collectRefs();
+  assert.ok(refs.has('med://img0.png'));
+  assert.ok(refs.has('med://img34.png'));
+
+  // Undo all 36 steps back to empty doc, then redo all 36 back to final state
+  assert.strictEqual(app.history.undo(), true);
+  assert.strictEqual(app.history.json(), finalJson);
+  for (let i = 0; i < 35; i++) assert.strictEqual(app.history.undo(), true);
+  assert.strictEqual(app.doc.nodes.length, 0);
+  for (let i = 0; i < 35; i++) assert.strictEqual(app.history.redo(), true);
+  assert.strictEqual(app.history.json(), finalJson);
+});
+
+test('AC.SpatialIndex + AC.Hit: 300 nodes query matches brute-force 100%', () => {
+  const { AC } = createBrowserSandbox(true);
+  const app = makeFakeApp(AC);
+  app.camera.viewport(1440, 900);
+
+  for (let i = 0; i < 300; i++) {
+    const col = i % 20;
+    const row = Math.floor(i / 20);
+    app.doc.add(AC.makeNode('image', col * 600, row * 400, { w: 480, h: 270 }));
+  }
+
+  // Test point hits at various nodes
+  for (const idx of [0, 77, 150, 299]) {
+    const n = app.doc.nodes[idx];
+    const sp = app.camera.toScreen(n.x + 100, n.y + 100);
+    const hit = app.hit.nodeAt(sp);
+    assert.ok(hit, `Expected hit at node ${idx}`);
+    assert.strictEqual(hit.id, n.id);
+  }
+
+  // Test moving a node updates spatial index cleanly
+  const moved = app.doc.nodes[10];
+  moved.x = 20000;
+  moved.y = 20000;
+  const movedHit = app.hit.nodeAt(app.camera.toScreen(20100, 20100));
+  assert.strictEqual(movedHit && movedHit.id, moved.id);
+
+  // Test marquee rect query matches brute-force overlap
+  const rect = { x: 500, y: 300, w: 2000, h: 1200 };
+  const indexedHits = app.hit.nodesInRect(rect).map((n) => n.id).sort();
+  const bruteHits = app.doc.nodes.filter((n) => !n.hidden && AC.rectsOverlap(n, rect)).map((n) => n.id).sort();
+  assert.deepStrictEqual(indexedHits, bruteHits);
+});
+
+test('AC.Storage + AC.Projects: desktop file store, legacy localStorage migration & browser fallback', async () => {
+  // Desktop mode with legacy localStorage data -> migrates to fileStoreMem
+  const desk = createBrowserSandbox(true);
+  const legacyDoc = { schema: 2, title: '老工程', nodes: [{ id: 'n1', type: 'image', x: 0, y: 0, w: 480, h: 270, src: 'med://old1.png' }], edges: [] };
+  desk.lsData['ac.canvas.v1'] = JSON.stringify(legacyDoc);
+  desk.AC.Projects.ensure();
+  const cur = desk.AC.Projects.current();
+  assert.ok(cur);
+  assert.strictEqual(cur.name, '老工程');
+  const app = makeFakeApp(desk.AC);
+  app.storage.key = desk.AC.Projects.docKey(cur);
+  const loaded = app.storage.load();
+  assert.strictEqual(loaded.nodes[0].src, 'med://old1.png');
+
+  // New write goes to desktop fileStoreMem
+  app.doc.applyJSON(loaded, false);
+  app.doc.add(desk.AC.makeNode('text', 10, 10, { text: 'hello' }));
+  app.storage.flush(true);
+  assert.ok(desk.fileStoreMem[app.storage.key]);
+  assert.strictEqual(JSON.parse(desk.fileStoreMem[app.storage.key]).nodes.length, 2);
+
+  // Browser fallback (no desktop bridge) writes to localStorage
+  const web = createBrowserSandbox(false);
+  const webApp = makeFakeApp(web.AC);
+  webApp.doc.add(web.AC.makeNode('note', 0, 0, { text: 'browser-note' }));
+  webApp.storage.flush(true);
+  assert.ok(web.lsData[webApp.storage.key]);
+  assert.strictEqual(JSON.parse(web.lsData[webApp.storage.key]).nodes[0].text, 'browser-note');
+});
+
+test('AC.Media.collectLiveRefs aggregates refs across doc, history, all projects, and 未落卡', () => {
+  const { AC } = createBrowserSandbox(true);
+  const app = makeFakeApp(AC);
+
+  // Project 1 saved on disk
+  const p1 = AC.Projects.createProject('项目一');
+  const p1Key = AC.Projects.docKey(p1);
+  AC.desktopApi().storeWriteSync(p1Key, JSON.stringify({
+    schema: 2, title: '项目一',
+    nodes: [{ id: 'a1', type: 'image', src: 'med://proj1img.png' }],
+    edges: []
+  }));
+
+  // Current doc + history undo ref + 未落卡 ref
+  app.doc.add(AC.makeNode('image', 0, 0, { src: 'med://cur1.png' }));
+  app.history.push();
+  app.doc.removeNodes([app.doc.nodes[0].id]); // cur1.png is now only in history!
+  app.doc.add(AC.makeNode('video', 100, 0, { src: 'med://cur2.mp4' }));
+  AC.未落卡.加({ ref: 'med://orphan-card.png', kind: 'image' });
+
+  const res = AC.Media.collectLiveRefs(app);
+  assert.strictEqual(res.unreadableProjects.length, 0);
+  const set = new Set(res.refs);
+  assert.ok(set.has('med://proj1img.png'));
+  assert.ok(set.has('med://cur1.png'));
+  assert.ok(set.has('med://cur2.mp4'));
+  assert.ok(set.has('med://orphan-card.png'));
+});
+
+test('AC.Channels registry pre-registers doubao/api/muse and supports custom adapters', () => {
+  const { AC } = createBrowserSandbox(true);
+  assert.deepStrictEqual(Array.from(AC.Channels.labels()), ['豆包生成', 'API生成', 'Muse生成']);
+  assert.strictEqual(AC.Channels.byLabel('Muse生成'), 'muse');
+  assert.strictEqual(AC.Channels.get('doubao').adapter(), AC.webGen);
+  assert.strictEqual(AC.Channels.get('api').adapter(), AC.ai);
+  assert.strictEqual(AC.Channels.get('muse').adapter(), AC.museWeb);
+
+  AC.Channels.register('comfy', { label: 'ComfyUI本地', kind: 'api', supports: { image: true } });
+  assert.strictEqual(AC.Channels.byLabel('ComfyUI本地'), 'comfy');
+  assert.strictEqual(AC.Channels.resolve('ComfyUI本地').id, 'comfy');
+});
+
+test('AC.Inject.doubao & AC.Inject.muse scripts & isolated evalPart execute with zero ReferenceError', () => {
+  const { AC } = createBrowserSandbox(true);
+
+  const dScripts = AC.webGen.scripts();
+  assert.ok(dScripts.write && dScripts.send && dScripts.wait && dScripts.upload && dScripts.wm);
+  assert.strictEqual(AC.webGen.evalPart('assetKey', ['https://p3.doubao.com/foo/bar.png~tplv-abc.png?x=1']), '/foo/bar.png');
+  assert.strictEqual(AC.webGen.evalPart('isTempId', ['local_123']), true);
+  assert.strictEqual(AC.webGen.evalPart('isTempId', ['682345678901']), false);
+
+  const sSrc = AC.museWeb.submitSrc({ prompt: 'hello', baseline: [] });
+  const wSrc = AC.museWeb.waitSrc({ baseline: [], ms: 1000, count: 1 });
+  assert.ok(sSrc.includes('submitFn') && wSrc.includes('waitFn'));
+  assert.strictEqual(AC.museWeb.evalPart('tid', ['https://muse.ai/thread/abc-123']), 'abc-123');
+  assert.strictEqual(AC.museWeb.evalPart('像不像', ['aaaa', 'aaaa']), 1);
+  assert.strictEqual(AC.museWeb.evalPart('像不像', ['aaaa', 'zzzz']), 0);
+});
+
+test('AC.GenMention pure helpers parse @mentions, names, shots, marks, and stripMention', () => {
+  const { AC } = createBrowserSandbox(true);
+  const GM = AC.GenMention;
+
+  const found = [];
+  GM.eachMention('你好 @[陆伯山] 和 @小禾，看看', (nm) => found.push(nm));
+  assert.deepStrictEqual(found, ['陆伯山', '小禾']);
+
+  assert.strictEqual(GM.nameFromPrompt('@[陆伯山] 穿旧布衣', { '别人': 1 }), '陆伯山');
+  assert.strictEqual(GM.shotNameFromPrompt('003-10秒 镜头推进'), '画面3');
+
+  const marked = GM.renumberMarks('@[陆伯山] 和 @小禾', {
+    '陆伯山': { text: '【参考图1】' },
+    '小禾': { text: '【参考图2】' }
+  });
+  assert.strictEqual(marked, '@[陆伯山]【参考图1】 和 @小禾【参考图2】');
+  assert.strictEqual(GM.stripMention(marked, '陆伯山'), ' 和 @小禾【参考图2】');
+});
+
+Promise.all(asyncTests.map(async (t) => {
+  try {
+    await t.promise;
+    passed++;
+    console.log('  PASS', t.name);
+  } catch (err) {
+    failed++;
+    console.error('  FAIL', t.name, '\n   ', err && err.stack ? err.stack : err);
+  }
+})).then(() => {
+  console.log(`\n[smoke] ${passed} passed, ${failed} failed.`);
+  if (failed > 0) process.exit(1);
+});

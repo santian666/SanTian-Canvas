@@ -8,6 +8,7 @@
   function Cmd(app) { this.app = app; }
 
   Cmd.prototype.touch = function () {
+    if (this.app.doc && this.app.doc.bump) this.app.doc.bump();
     this.app.renderer.invalidate();
     this.app.storage.autosave();
     this.app.ui.refresh();

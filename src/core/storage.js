@@ -14,6 +14,12 @@
     return o;
   }
 
+  function fileBridge() {
+    if (AC.forceWeb) return null;
+    const d = AC.desktopApi && AC.desktopApi();
+    return (d && d.storeReadSync && d.storeWrite) ? d : null;
+  }
+
   class Storage {
     constructor(app) {
       this.app = app;
@@ -33,20 +39,49 @@
       this.timer = setTimeout(() => this.flush(), 600);
     }
 
-    /** 把一份快照立刻写进指定键；成功后更新去重基线并轮转 .bak 备份。返回是否写成功。 */
-    writeNow(key, json) {
+    /** 把一份快照立刻写进指定键；桌面版优先异步原子落盘，无桌面桥回退 localStorage。 */
+    writeNow(key, json, sync) {
       const app = this.app;
+      const fb = fileBridge();
+      if (fb) {
+        const markOk = () => {
+          this.last = json;
+          this._badDoc = '';
+          try { app.ui.setSavedState('已自动保存'); } catch (e) { void e; }
+          try { AC.Projects.touchCurrent(app.doc, key); } catch (e) {}
+        };
+        const markFail = (why) => {
+          try { app.ui.setSavedState('保存失败'); } catch (e) { void e; }
+          this.warnOnce('自动保存失败：' + why + '，请用「导出工程」备份');
+        };
+        if (sync && fb.storeWriteSync) {
+          try {
+            const r = fb.storeWriteSync(key, json);
+            if (r && r.ok) { markOk(); return true; }
+            markFail((r && r.error) || '写文件失败');
+            return false;
+          } catch (err) {
+            markFail(String((err && err.message) || err));
+            return false;
+          }
+        }
+        Promise.resolve(fb.storeWrite(key, json)).then((r) => {
+          if (r && r.ok) markOk();
+          else markFail((r && r.error) || '写文件失败');
+        }, (err) => {
+          markFail(String((err && err.message) || err));
+        });
+        return true;
+      }
       try {
         localStorage.setItem(key, json);
         this.last = json;
         this._badDoc = '';
         try { app.ui.setSavedState('已自动保存'); } catch (e) { void e; }
         try { AC.Projects.touchCurrent(app.doc, key); } catch (e) {}
-        /* 写成功后轮转一份备份（与主文件同键，加 .bak）；配额不够就跳过，绝不因备份失败而丢了主文件 */
         try { localStorage.setItem(key + '.bak', json); } catch (e) {}
         return true;
       } catch (err) {
-        /* 配额满：改存"不含图片"的快照，至少把节点和文字留着（以前这里直接永久关掉自动保存，后面的改动全丢） */
         try {
           const lite = JSON.stringify(liteDoc(app.doc));
           localStorage.setItem(key, lite);
@@ -56,7 +91,6 @@
           return true;
         } catch (e2) {
           this.enabled = false;
-          /* 状态栏要说实话：写不进本地存储 = 没保存，不能还挂着上一条"已自动保存"（审计 B13） */
           try { app.ui.setSavedState('保存失败'); } catch (e) { void e; }
           this.warnOnce('自动保存失败：' + ((err && err.name) || err) + '，请用「导出工程」备份');
           return false;
@@ -78,52 +112,64 @@
       let json;
       try { json = JSON.stringify(app.doc.toJSON(true)); }
       catch (e) {
-        /* 连"这一份文档"都拼不出来 = 一个字都没落盘。以前这里静默 return，
-           状态栏还挂着上一条的「已自动保存」—— 看着像存好了，其实没存（审计 B13）。
-           这一句属于"你以为存了其实没存"，该喊。 */
         this._badDoc = String((e && e.message) || e);
         try { app.ui.setSavedState('没能保存：文档读不出来'); } catch (e2) { void e2; }
         this.warnOnce('这份文档存不下去：' + this._badDoc + ' —— 先点「导出工程」备份一份');
         return;
       }
-      /* 当前文档已是"已落盘"的那一份：没有待写内容。若还有没跑完的 idle 写（键与当前一致），
-         同步模式下顺手把它落地，避免迟到回调把旧快照写回；否则清掉待写，不重复劳动。 */
       if (json === this.last) {
         if (sync && this.pending && this.pending.key === this.key) {
           const p = this.pending; this.pending = null;
-          this.writeNow(p.key, p.json);
+          this.writeNow(p.key, p.json, true);
         } else {
           this.pending = null;
         }
         return;
       }
-      /* 捕获"此刻"的键与快照：迟到的 idle 回调只能写自己当时记下的键，
-         不会再读 this.key（切工程后 this.key 已变），因此不会再串到别的工程（修 B1）。 */
       const key = this.key;
       const slot = { key: key, json: json };
       this.pending = slot;
       const perform = () => {
-        if (this.pending !== slot) return;   // 已被更新的写任务取代
+        if (this.pending !== slot) return;
         this.pending = null;
-        this.writeNow(key, json);
+        this.writeNow(key, json, !!sync);
       };
       if (sync || !window.requestIdleCallback) perform();
       else window.requestIdleCallback(perform, { timeout: 800 });
     }
 
     load() {
+      const fb = fileBridge();
+      if (fb) {
+        try {
+          const r = fb.storeReadSync(this.key);
+          if (r && r.ok && r.value != null) {
+            if (r.fromBak) this._usedBak = true;
+            return JSON.parse(r.value);
+          }
+          if (r && r.corrupt && r.raw != null) return { __corrupt: true, raw: r.raw };
+        } catch (e) { void e; }
+        // 兼容迁移：文件库还没有时从旧 localStorage 读出并异步落到文件库
+        let legacyRaw = null;
+        try { legacyRaw = localStorage.getItem(this.key); } catch (e) { legacyRaw = null; }
+        if (legacyRaw != null) {
+          try {
+            const parsed = JSON.parse(legacyRaw);
+            Promise.resolve(fb.storeWrite(this.key, legacyRaw)).catch(() => {});
+            return parsed;
+          } catch (e) { void e; }
+        }
+      }
       let raw = null;
       try { raw = localStorage.getItem(this.key); } catch (e) { raw = null; }
-      if (raw == null) return null;                                  // 没有这份工程 → 新建空白（正常）
+      if (raw == null) return null;
       try { return JSON.parse(raw); }
       catch (e) {
-        /* 主文件损坏：先试试上一份 .bak 备份能否救回来 */
         let bak = null;
         try { bak = localStorage.getItem(this.key + '.bak'); } catch (e2) {}
         if (bak != null) {
           try { const b = JSON.parse(bak); if (b && b.nodes) { this._usedBak = true; return b; } } catch (e2) {}
         }
-        /* 两份都坏了 → 把原文带回去，调用方负责保留原件、绝不自动覆盖（修 B3） */
         return { __corrupt: true, raw: raw };
       }
     }

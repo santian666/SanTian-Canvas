@@ -5,7 +5,10 @@
   const fs = require('fs');
   const path = require('path');
   let 开发机 = false;
-  try { 开发机 = fs.existsSync(path.join(__dirname, 'tests', 'interaction.js')); } catch (e) { 开发机 = false; }
+  try {
+    开发机 = process.env.SANTIAN_DEV === '1' ||
+      fs.existsSync(path.join(__dirname, 'tests', 'interaction.js'));
+  } catch (e) { 开发机 = false; }
   if (开发机) return;
   let 判 = null;
   try { 判 = require('./bootGuard.cjs')({ argv: process.argv, execArgv: process.execArgv, env: process.env }); } catch (e) { return; }

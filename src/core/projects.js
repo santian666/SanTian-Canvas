@@ -3,33 +3,51 @@
 
   /* ------------------------------------------------------------------
      项目清单：一份「我的项目」首页背后的账本。
-
-     三条硬规矩（都是踩过坑留下的）：
-       1. 每个项目一份独立文档键。老工程（ac.canvas.v1）第一次启动时原样搬成
-          第一个项目 —— 键不改，内容一个字都不动，用户点开还是他那 5 个节点。
-       2. 图片/视频字节仍在公共媒体库里。删项目只删文档键，绝不删字节：
-          撤销、别的项目引用着同一张图，都指着它在。
-       3. 卡片封面只存引用（med://… / acmedia://…），首页渲染时拿小图档，
-          不许为了画一张卡去解码原图。
+     支持主进程原子文件存储（desktop.storeReadSync / storeWrite / storeRemove），
+     并在首次读不到新库时自动从旧 localStorage 兼容迁移；无桌面桥时回退 localStorage。
      ------------------------------------------------------------------ */
 
   var LEGACY = 'ac.canvas.v1';
 
   var store = null, storeKey = '';
 
+  function fileBridge() {
+    if (AC.forceWeb) return null;
+    var d = AC.desktopApi && AC.desktopApi();
+    return (d && d.storeReadSync && d.storeWrite) ? d : null;
+  }
+
   function curKey() { return AC.Projects.key + '.current'; }
+
+  function readRaw(key) {
+    var fb = fileBridge();
+    if (fb) {
+      try {
+        var r = fb.storeReadSync(key);
+        if (r && r.ok && r.value != null) return r.value;
+        if (r && r.corrupt && r.raw != null) return r.raw;
+      } catch (e) { void e; }
+      // 兼容迁移：新文件库还没有时从旧 localStorage 读取并异步搬过去
+      try {
+        var ls = localStorage.getItem(key);
+        if (ls != null) {
+          Promise.resolve(fb.storeWrite(key, ls)).catch(function () {});
+          return ls;
+        }
+      } catch (e2) { void e2; }
+      return null;
+    }
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
 
   function read() {
     if (store && storeKey === AC.Projects.key) return store;
-    var raw = null;
-    try { raw = localStorage.getItem(AC.Projects.key); } catch (e) { raw = null; }
+    var raw = readRaw(AC.Projects.key);
     var o = null;
     if (raw != null) {
       try { o = JSON.parse(raw); } catch (e) { o = null; }
     }
     if (!o || !Array.isArray(o.items)) {
-      /* 清单文件损坏：把原文另存为 .corrupt 再退回空清单，绝不静默清空用户的所有项目（修 B3）。
-         原清单字节已留底，手动修好 .corrupt 即可恢复。 */
       if (raw != null) { try { localStorage.setItem(AC.Projects.key + '.corrupt', raw); } catch (e2) {} }
       o = { items: [] };
     }
@@ -42,8 +60,6 @@
 
   var lastFailMsg = '', lastFailAt = 0;
   function failSave(why) {
-    /* 清单写不进去 = 新建/改名/移动这些整理动作白做，重启后「最近工程」还会认错（审计 B13）。
-       这是"点了但事情没发生"，该喊一声；同一条 8 秒内只响一次。 */
     AC.Projects.lastSaveError = why;
     var t = Date.now();
     if (why !== lastFailMsg || t - lastFailAt > 8000) {
@@ -61,6 +77,17 @@
     var json;
     try { json = JSON.stringify(store); }
     catch (e) { return failSave('清单拼不成文字：' + String((e && e.message) || e)); }
+    var fb = fileBridge();
+    if (fb) {
+      Promise.resolve(fb.storeWrite(AC.Projects.key, json)).then(function (r) {
+        if (r && r.ok) { AC.Projects.lastSaveError = ''; return; }
+        failSave((r && r.error) || '写入清单文件失败');
+      }, function (err) {
+        failSave(String((err && err.message) || err));
+      });
+      try { localStorage.setItem(AC.Projects.key, json); } catch (e) { void e; }
+      return true;
+    }
     try { localStorage.setItem(AC.Projects.key, json); AC.Projects.lastSaveError = ''; return true; }
     catch (e) { return failSave(((e && e.name) || '出错') + '：' + String((e && e.message) || e)); }
   }
@@ -76,10 +103,9 @@
 
   function add(rec) { read().items.push(rec); save(); return rec; }
 
-  /** 第一个项目从哪来：老工程有内容就原样搬（键都不换），否则什么都不建，首页只有「新建项目」 */
   function migrateLegacy() {
     var raw = null;
-    try { raw = JSON.parse(localStorage.getItem(LEGACY) || 'null'); } catch (e) { return false; }
+    try { raw = JSON.parse(readRaw(LEGACY) || 'null'); } catch (e) { return false; }
     if (!raw || !Array.isArray(raw.nodes) || !raw.nodes.length) return false;
     var cover = '', n = 0;
     for (var i = 0; i < raw.nodes.length; i++) {
@@ -89,22 +115,18 @@
     var rec = mk('proj', String(raw.title || '我的画布').slice(0, 60) || '我的画布', null, LEGACY);
     rec.cover = AC.Media.isRef(cover) ? cover : '';
     rec.n = n;
-    read().done = 1;         // 搬过一次就到此为止：删了这条也不能让它从老键里长回来
+    read().done = 1;
     add(rec);
     try { localStorage.setItem(curKey(), rec.id); } catch (e) { void e; }
     return true;
   }
 
   AC.Projects = {
-    /** 自测跑在独立清单键上（跟 AC.Accounts.key 一个套路）：绝不读写用户真实的项目列表 */
     key: 'ac.projects.v1',
 
-    /** 启动第一件事：把老工程认下来（只认一次），并保证"当前项目"真的指着一条 */
     ensure: function () {
       var s = read();
       var moved = (!s.done && !s.items.length) ? migrateLegacy() : false;
-      /* 当前指针丢了（清单被外部清过、键换过名）：认最近编辑的那一条。
-         少了这一道，启动会悄悄落到一张空白草稿上，之后一次自动保存就把用户那份覆盖掉了 —— 真丢过东西 */
       if (!moved && !AC.Projects.current()) {
         var ps = s.items.filter(function (x) { return x.kind === 'proj'; });
         if (ps.length) {
@@ -117,7 +139,6 @@
 
     list: function () { return read().items; },
 
-    /** 改过条目（比如自测/截图脚手架调时间）之后交代一声 */
     save: save,
 
     byId: function (id) {
@@ -127,7 +148,6 @@
       return null;
     },
 
-    /** 首页那一屏：文件夹在前，项目按「最近编辑」倒排 */
     children: function (parent) {
       var dirs = [], projs = [];
       read().items.forEach(function (x) {
@@ -146,11 +166,12 @@
 
     docKey: function (rec) { return rec && rec.key ? rec.key : 'ac.canvas.p.' + rec.id; },
 
+    readDocRaw: function (docKey) { return readRaw(docKey); },
+
     createProject: function (name, parent) {
       return add(mk('proj', String(name || '未命名项目').slice(0, 60), parent || null));
     },
 
-    /** 「新建文件夹」按参考图那样自动叠号：新建文件夹 / 新建文件夹 (2) / (3) */
     createFolder: function (parent) {
       var s = read(), i = 1, name = '新建文件夹';
       var taken = {};
@@ -172,7 +193,6 @@
       ids.forEach(function (id) {
         var r = AC.Projects.byId(id);
         if (!r || r.id === p) return;
-        /* 文件夹不能装进自己或自己的子孙里，否则那一支再也出不来 */
         if (r.kind === 'dir' && AC.Projects.isDescendant(p, r.id)) return;
         r.parent = p;
       });
@@ -189,17 +209,18 @@
       return false;
     },
 
-    /** 删项目 = 删清单条目 + 删那一份文档；字节一律留着（撤销和别的工程还要用） */
     remove: function (ids) {
       var s = read();
+      var fb = fileBridge();
       ids.forEach(function (id) {
         var r = AC.Projects.byId(id);
         if (!r) return;
         if (r.kind === 'dir') {
-          /* 文件夹删了，里头那些不能跟着蒸发：一律搬回外层 */
           s.items.forEach(function (x) { if (x.parent === id) x.parent = r.parent || null; });
         } else if (r.key !== LEGACY) {
-          try { localStorage.removeItem(AC.Projects.docKey(r)); } catch (e) { void e; }
+          var dk = AC.Projects.docKey(r);
+          try { localStorage.removeItem(dk); } catch (e) { void e; }
+          if (fb && fb.storeRemove) Promise.resolve(fb.storeRemove(dk)).catch(function () {});
         }
         var k = s.items.indexOf(r);
         if (k >= 0) s.items.splice(k, 1);
@@ -221,7 +242,6 @@
       try { localStorage.setItem(curKey(), id || ""); } catch (e) { void e; }
     },
 
-    /** 自动保存落盘之后顺手交代：这份文档属于哪个项目，就更新那个项目的「编辑于」和封面 */
     touchCurrent: function (doc, docKey) {
       var r = AC.Projects.current();
       if (!r || r.kind !== 'proj' || AC.Projects.docKey(r) !== docKey) return null;
@@ -231,7 +251,7 @@
         if ((q.type === 'image' || q.type === 'video') && q.src && AC.Media.isRef(q.src)) {
           n++;
           if (!any) any = q.src;
-          if (!img && q.type === 'image') img = q.src;   // 封面优先拿图，视频首帧太暗
+          if (!img && q.type === 'image') img = q.src;
         }
       }
       r.mtime = now();

@@ -362,6 +362,7 @@
       /* 文档内容变了就 +1：后台小图档队列拿它判断"该重新看一遍有哪些图"，
          不用每帧扫全表。层级数组和邻接索引也跟着它缓存（见 sorted / hitOrder / adj）。 */
       this._rev = 1;
+      this._ver = 0;
       this._ord = null; this._ordRev = -1;
       this._hord = null; this._hordRev = -1;
       this._adj = new Map(); this._adjRev = -1;
@@ -376,6 +377,8 @@
     }
 
     nextZ() { return this._z++; }
+
+    bump() { this._ver++; }
 
     /** 媒体/文本节点在画布上方显示类型编号，如「图片19」；编组框同理「编组2」
         编号按**前缀**各数各的（不是按 type）：「一键识别」那张底子是文本卡片，
@@ -409,6 +412,7 @@
       this._eb = new Map();
       for (const e of this.edges) this._eb.set(e.id, e);
       this._rev++;
+      this._ver++;
       this._adjDirty = true;
       this._edgeStamp++;
       return this;
@@ -475,6 +479,7 @@
       this.nodes.push(node);
       this._by.set(node.id, node);
       this._rev++;
+      this._ver++;
       return node;
     }
 
@@ -497,6 +502,7 @@
          要等下一次别的动作（加卡、换工程、抬层级）把 _rev 推动才消失 —— 用户 2026-10-21 报的
          「选中节点删除，要等很久才在画布里消失」不是算得慢，是缓存没作废。 */
       this._rev++;
+      this._ver++;
       /* 参考图列表里不能留死 id：面板只在换节点时才重画，留着就会挂一张坏图、序号也会错位 */
       this.nodes.forEach((n) => {
         if (n.refs && n.refs.length) n.refs = n.refs.filter((r) => !set.has(r));
@@ -538,6 +544,7 @@
       this.pushAdj(edge.from, edge);
       this.pushAdj(edge.to, edge);
       this._edgeStamp++;
+      this._ver++;
       return edge;
     }
 
@@ -557,6 +564,7 @@
       });
       this._adjDirty = true;                // 邻接表里不能留着已删的线
       this._edgeStamp++;
+      this._ver++;
     }
 
     makeEdge(from, to, extra) {

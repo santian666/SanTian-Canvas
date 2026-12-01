@@ -465,6 +465,60 @@
         /* 原图字节在内存里占多少字符（一张 2K 约 30 万字符），体检用 */
         bytes: (() => { let t = 0; mem.forEach((v) => { t += v.length; }); return t; })()
       };
+    },
+
+    /** 跨当前文档、撤销历史、全部已存项目及「未落卡」清单收集仍在使用的 med:// 引用 */
+    collectLiveRefs: function (app) {
+      var refs = new Set();
+      var scan = function (v, d) {
+        if (!v || d > 5) return;
+        if (typeof v === 'string') {
+          if (M.isRef(v)) refs.add(v);
+          return;
+        }
+        if (Array.isArray(v)) {
+          for (var i = 0; i < v.length; i++) scan(v[i], d + 1);
+          return;
+        }
+        if (typeof v === 'object') {
+          var ks = Object.keys(v);
+          for (var j = 0; j < ks.length; j++) scan(v[ks[j]], d + 1);
+        }
+      };
+
+      if (app && app.doc) scan(app.doc.toJSON(false), 0);
+      if (app && app.history && app.history.collectRefs) app.history.collectRefs(refs);
+
+      var unreadableProjects = [];
+      var list = (AC.Projects && AC.Projects.list) ? AC.Projects.list() : [];
+      var projCount = 0;
+      for (var i = 0; i < list.length; i++) {
+        var rec = list[i];
+        if (!rec || rec.kind !== 'proj') continue;
+        projCount++;
+        if (rec.cover && M.isRef(rec.cover)) refs.add(rec.cover);
+        var key = AC.Projects.docKey(rec);
+        var raw = AC.Projects.readDocRaw ? AC.Projects.readDocRaw(key) : null;
+        if (raw == null) continue;
+        try {
+          scan(JSON.parse(raw), 0);
+        } catch (err) {
+          unreadableProjects.push(rec.name || rec.id);
+        }
+      }
+
+      if (AC.未落卡 && AC.未落卡.清单) {
+        var orphans = AC.未落卡.清单();
+        for (var k = 0; k < orphans.length; k++) {
+          if (orphans[k] && orphans[k].ref && M.isRef(orphans[k].ref)) refs.add(orphans[k].ref);
+        }
+      }
+
+      return {
+        refs: Array.from(refs),
+        projectCount: projCount,
+        unreadableProjects: unreadableProjects
+      };
     }
   };
 })(window.AC = window.AC || {});

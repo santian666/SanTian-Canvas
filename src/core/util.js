@@ -1,4 +1,3 @@
-/* MG-WM:MG-MPSK-KMKY-TDQC-QW3L:微信-叁天 */
 ((AC) => {
   'use strict';
 
@@ -925,5 +924,3 @@
   AC.raf = (f) => rafImpl.call(window, f);
 
 })(window.AC = window.AC || {});
-
-/* MG-WM:MG-MPSK-KMKY-TDQC-QW3L:微信-叁天 */

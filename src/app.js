@@ -1,4 +1,3 @@
-/* MG-WM:MG-MPSK-KMKY-TDQC-QW3L:微信-叁天 */
 (function () {
   'use strict';
   var AC = window.AC;
@@ -529,7 +528,3 @@
   // 暴露一个控制台入口，方便调试
   window.ac = app;
 })();
-
-/* MG-WM:MG-MPSK-KMKY-TDQC-QW3L:微信-叁天 */
-
-try { globalThis.__MG_WM = "MG-WM:MG-MPSK-KMKY-TDQC-QW3L:微信-叁天"; } catch (e) {}

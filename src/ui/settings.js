@@ -73,6 +73,7 @@
   var autoTried = {}, autoTimer = null;
   /* 从账号池跳过来时要选中并聚焦的那张卡（画完就清，不是一条状态） */
   var focusCard = null;
+  var orphanScan = null;
 
   var PAGES = [
     { id: 'api', label: '模型API' },
@@ -591,7 +592,19 @@
         '<div class="st-act"><button class="st-btn" data-a="opendir">打开这个文件夹</button>' +
         '<button class="st-btn" data-a="changedir">更改存储路径…</button>' +
         (env.mediaCustom ? '<button class="st-btn" data-a="resetdir">改回默认路径</button>' : '') +
+        '<button class="st-btn" data-a="scanorphans">扫描未引用素材</button>' +
         '</div>' +
+        (orphanScan ? (
+          orphanScan.error ? '<p class="st-note">扫描未通过：' + esc(orphanScan.error) + '</p>'
+          : '<div class="st-act" style="margin-top:8px">' +
+            '<span class="st-note" style="margin:0">' +
+            (orphanScan.orphanCount
+              ? '发现 ' + orphanScan.orphanCount + ' 个未引用素材文件（共 ' + size(orphanScan.orphanBytes) + '），可安全移入系统回收站。'
+              : '没有发现未引用的孤儿素材文件（共扫描 ' + orphanScan.totalFiles + ' 个文件）。') +
+            '</span>' +
+            (orphanScan.orphanCount ? '<button class="st-btn" data-a="pruneorphans">清理到回收站</button>' : '') +
+            '</div>'
+        ) : '') +
         '<p class="st-note">改路径是先把现在这个文件夹里的素材一个个<b>复制</b>到新文件夹，原来那份不删 —— ' +
         '新位置在外接盘上、哪天没插上，点「改回默认路径」就回到原来那一份。' +
         '卡片上记的地址不带目录，换完照常读得出，工程不用重开。</p></div>';
@@ -610,6 +623,7 @@
       kv('后端', esc(s.后端 || '还没写过')) +
       '</div>';
     out += '<div class="st-card"><div class="st-h"><b>工程</b><span class="st-sub">每个项目一份独立存档，都在本机</span></div>' +
+      (env && env.projectsDir ? kv('工程存档目录', '<tt class="st-path">' + esc(env.projectsDir) + '</tt>') : '') +
       kv('项目 / 文件夹', projN + ' 个 / ' + dirN + ' 个') +
       kv('当前项目', esc(app.doc.title || '（未命名）')) +
       '<div class="st-act"><button class="st-btn" data-a="export">导出工程 JSON</button>' +
@@ -1074,6 +1088,41 @@
       }
       if (a === 'changedir') return void changeMediaDir(b, false);
       if (a === 'resetdir') return void changeMediaDir(b, true);
+      if (a === 'scanorphans') {
+        var dm = AC.desktopApi();
+        if (!dm || !dm.mediaScanOrphans) return app.ui.toast('扫描未引用素材需要桌面版支持', 1);
+        var live = AC.Media.collectLiveRefs ? AC.Media.collectLiveRefs(app) : { refs: [], unreadableProjects: [] };
+        if (live.unreadableProjects && live.unreadableProjects.length) {
+          orphanScan = { error: '存在无法读取的工程（' + live.unreadableProjects.join('、') + '），为避免误删已暂停清理' };
+          return body();
+        }
+        b.disabled = true;
+        b.textContent = '扫描中…';
+        return Promise.resolve(dm.mediaScanOrphans(live.refs, 0)).then(function (r) {
+          orphanScan = r || { totalFiles: 0, orphanCount: 0, orphanBytes: 0, files: [] };
+          body();
+        }, function (err) {
+          orphanScan = { error: String((err && err.message) || err) };
+          body();
+        });
+      }
+      if (a === 'pruneorphans') {
+        var dp = AC.desktopApi();
+        if (!dp || !dp.mediaPruneOrphans || !orphanScan || !orphanScan.files || !orphanScan.files.length) return;
+        if (!window.confirm('确认将 ' + orphanScan.orphanCount + ' 个未引用素材（' + size(orphanScan.orphanBytes) + '）移入系统回收站？')) return;
+        var names = orphanScan.files.map(function (f) { return f.name; });
+        b.disabled = true;
+        b.textContent = '清理中…';
+        return Promise.resolve(dp.mediaPruneOrphans(names)).then(function (r) {
+          orphanScan = null;
+          env = null; envTried = false; askEnv();
+          app.ui.toast('已清理 ' + ((r && r.removed) || 0) + ' 个未引用素材，释放 ' + size((r && r.freedBytes) || 0));
+          body();
+        }, function (err) {
+          app.ui.toast('清理失败：' + String((err && err.message) || err), 1);
+          body();
+        });
+      }
       return;
     }
     /* 中间那一列和三个模型页共用的动作（不用管当前是哪一页） */

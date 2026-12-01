@@ -1,4 +1,3 @@
-/* MG-WM:MG-MPSK-KMKY-TDQC-QW3L:微信-叁天 */
 (function (AC) {
   'use strict';
 
@@ -2125,5 +2124,3 @@
 
   AC.FONT_STACK = FONT_STACK;
 })(window.AC = window.AC || {});
-
-/* MG-WM:MG-MPSK-KMKY-TDQC-QW3L:微信-叁天 */

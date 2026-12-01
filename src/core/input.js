@@ -454,7 +454,8 @@
 
   Input.prototype.applyMarquee = function () {
     var app = this.app, m = app.marquee, hits = [], frames = {};
-    app.doc.nodes.forEach(function (n) {
+    var cand = (app.hit && app.hit.nodesInRect) ? app.hit.nodesInRect(m) : app.doc.nodes;
+    cand.forEach(function (n) {
       if (n.hidden || !AC.rectsOverlap(n, m)) return;
       if (n.type === 'frame') frames[n.id] = 1;
       hits.push(n);

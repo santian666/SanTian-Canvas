@@ -63,5 +63,14 @@ contextBridge.exposeInMainWorld('desktop', {
      不带的那些还是"此刻钉着的那一扇"那一格，行为跟以前一样。 */
   captureStart: (id, cal) => ipcRenderer.invoke("desktop:captureStart", id, cal),
   capturePeek: (id) => ipcRenderer.invoke('desktop:capturePeek', id),
-  captureStop: (id) => ipcRenderer.invoke('desktop:captureStop', id)
+  captureStop: (id) => ipcRenderer.invoke('desktop:captureStop', id),
+  /* 原子文件工程存储（突破 localStorage 配额并支持异步落盘） */
+  storeReadSync: (key) => ipcRenderer.sendSync('desktop:storeReadSync', String(key || '')),
+  storeWrite: (key, text) => ipcRenderer.invoke('desktop:storeWrite', String(key || ''), String(text == null ? '' : text)),
+  storeWriteSync: (key, text) => ipcRenderer.sendSync('desktop:storeWriteSync', String(key || ''), String(text == null ? '' : text)),
+  storeRemove: (key) => ipcRenderer.invoke('desktop:storeRemove', String(key || '')),
+  storeListKeys: () => ipcRenderer.invoke('desktop:storeListKeys'),
+  /* 媒体库未使用素材扫描与回收站清理 */
+  mediaScanOrphans: (activeRefs, minAgeDays) => ipcRenderer.invoke('desktop:mediaScanOrphans', Array.isArray(activeRefs) ? activeRefs : [], +minAgeDays || 0),
+  mediaPruneOrphans: (names) => ipcRenderer.invoke('desktop:mediaPruneOrphans', Array.isArray(names) ? names : [])
 });

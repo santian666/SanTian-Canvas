@@ -6,7 +6,10 @@
   "main": "boot.cjs",
   "scripts": {
     "start": "electron .",
-    "selftest": "electron . --selftest"
+    "dev": "node scripts/dev.cjs",
+    "check": "node scripts/check.cjs",
+    "test": "node tests/smoke.test.cjs",
+    "pack:asar": "node scripts/pack-asar.cjs"
   },
   "devDependencies": {
     "electron": "^33.2.0"
