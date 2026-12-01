@@ -95,12 +95,44 @@
 
   /* ---------------- 对外 ---------------- */
 
+  const setChan = (v) => { chan = CHAN_LABEL[v] ? v : CHAN_DEF; write(CHAN_KEY, chan); return chan; };
+
+  function channelForProvider(provider) {
+    const p = String(provider || '').trim().toLowerCase();
+    if (!p) return null;
+    if (CHAN_LABEL[p]) return p;
+    if (AC.Channels && typeof AC.Channels.list === 'function') {
+      const list = AC.Channels.list();
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].provider === p && CHAN_LABEL[list[i].id]) return list[i].id;
+      }
+    }
+    if ((AC.ai && AC.ai.PROVIDERS && AC.ai.PROVIDERS[p] && !AC.ai.PROVIDERS[p].web) || p === 'ark' || p === 'openai') {
+      return 'api';
+    }
+    return null;
+  }
+
+  function syncChanFromAccount(acc) {
+    if (!acc) return null;
+    const next = channelForProvider(acc.provider);
+    if (!next) return null;
+    return setChan(next);
+  }
+
+  const hasSavedChan = () => {
+    try { return localStorage.getItem(CHAN_KEY) !== null; } catch (e) { return false; }
+  };
+
   AC.Prefs = {
     CHAN_LABEL, SOUNDS,
 
     chan: () => chan,
     chanLabel: () => CHAN_LABEL[chan],
-    setChan: (v) => { chan = CHAN_LABEL[v] ? v : CHAN_DEF; write(CHAN_KEY, chan); return chan; },
+    setChan,
+    channelForProvider,
+    syncChanFromAccount,
+    hasSavedChan,
 
     sound: () => soundId,
     soundLabel: () => (soundOf(soundId) || SOUNDS[SOUNDS.length - 1]).label,

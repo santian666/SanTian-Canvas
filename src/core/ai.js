@@ -1805,13 +1805,25 @@
       });
       return out;
     },
-    setActive: function (id) { this.load().activeId = id; this.save(); },
+    setActive: function (id) {
+      this.load().activeId = id;
+      this.save();
+      var acc = this.byId(id);
+      if (acc && AC.Prefs && typeof AC.Prefs.syncChanFromAccount === 'function') {
+        AC.Prefs.syncChanFromAccount(acc);
+      }
+    },
     add: function (acc) {
       var o = this.load();
       acc.id = acc.id || AC.uid('acc');
       acc.enabled = acc.enabled !== false;
       o.list.push(acc);
-      if (!o.activeId) o.activeId = acc.id;
+      if (!o.activeId) {
+        o.activeId = acc.id;
+        if (AC.Prefs && typeof AC.Prefs.syncChanFromAccount === 'function') {
+          AC.Prefs.syncChanFromAccount(acc);
+        }
+      }
       this.save();
       return acc;
     },

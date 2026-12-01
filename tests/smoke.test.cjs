@@ -594,6 +594,34 @@ test('main/cookieVault.cjs multi-platform auth detection, normalization & encryp
   }
 });
 
+test('AC.Prefs & AC.Accounts.setActive sync default node channel with selected account platform', () => {
+  const { AC } = createBrowserSandbox(true);
+  assert.strictEqual(AC.Prefs.channelForProvider('doubao'), 'doubao');
+  assert.strictEqual(AC.Prefs.channelForProvider('muse'), 'muse');
+  assert.strictEqual(AC.Prefs.channelForProvider('ark'), 'api');
+  assert.strictEqual(AC.Prefs.channelForProvider('openai'), 'api');
+  assert.strictEqual(AC.Prefs.channelForProvider('dola'), null);
+  assert.strictEqual(AC.Prefs.channelForProvider('gpt'), null);
+
+  const db = AC.Accounts.add({ name: '豆包-01', provider: 'doubao', enabled: true });
+  assert.strictEqual(AC.Prefs.chan(), 'doubao');
+
+  const ms = AC.Accounts.add({ name: 'Muse-01', provider: 'muse', enabled: true });
+  AC.Accounts.setActive(ms.id);
+  assert.strictEqual(AC.Prefs.chan(), 'muse');
+
+  AC.Accounts.setActive(db.id);
+  assert.strictEqual(AC.Prefs.chan(), 'doubao');
+
+  const ark = AC.Accounts.add({ name: '方舟-01', provider: 'ark', enabled: true });
+  AC.Accounts.setActive(ark.id);
+  assert.strictEqual(AC.Prefs.chan(), 'api');
+
+  const dola = AC.Accounts.add({ name: 'DOLA-01', provider: 'dola', enabled: true });
+  AC.Accounts.setActive(dola.id);
+  assert.strictEqual(AC.Prefs.chan(), 'api');
+});
+
 Promise.all(asyncTests.map(async (t) => {
   try {
     await t.promise;

@@ -178,6 +178,7 @@
         /* 不弹表单：按序号直接建好 + 挂出登录页。这一排页签里只有网页账号了
            （接口账号那颗「API」分类按用户 2026-10-16 去掉了，要加服务商去「设置 · 模型API」） */
         selected = AC.Accounts.add(blank(prov)).id;
+        AC.Accounts.setActive(selected);
         editing = null;
         return openDrawer();
       }
@@ -332,7 +333,7 @@
     });
     var isNew = !(acc.id && AC.Accounts.byId(acc.id));
     if (!isNew) AC.Accounts.update(acc.id, acc);
-    else selected = AC.Accounts.add(acc).id;
+    else { selected = AC.Accounts.add(acc).id; AC.Accounts.setActive(selected); }
     editing = null;
     var ckStr = String(v.cookie || '').trim();
     var d = AC.desktopApi();
@@ -1791,6 +1792,10 @@
        首屏画完之后（最多让到 2 秒），挂完当前这个，其余豆包账号再排队每隔几秒挂一扇（prewarmRest）。
        为什么不在第一时间做：软件起来必须先让「我的项目」画出来（那条是硬要求）。 */
     init: function () {
+      if (AC.Prefs && typeof AC.Prefs.hasSavedChan === 'function' && !AC.Prefs.hasSavedChan()) {
+        var act = AC.Accounts.activeAny ? AC.Accounts.activeAny() : AC.Accounts.active();
+        if (act && typeof AC.Prefs.syncChanFromAccount === 'function') AC.Prefs.syncChanFromAccount(act);
+      }
       build(); render();
       if (window.requestIdleCallback) window.requestIdleCallback(function () { prewarm(); }, { timeout: 2000 });
       else setTimeout(prewarm, 2000);
