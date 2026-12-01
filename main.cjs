@@ -63,6 +63,10 @@ app.on('web-contents-created', (event, wc) => {
   try {
     if (wc.session && wc.session !== session.defaultSession) {
       security.hardenGuestSession(wc.session, config.boot);
+      if (typeof wc.getUserAgent === 'function' && typeof wc.setUserAgent === 'function') {
+        const cleanUa = security.cleanGuestUserAgent(wc.getUserAgent());
+        if (cleanUa) wc.setUserAgent(cleanUa);
+      }
       wc.on('will-navigate', (e, url) => {
         if (/installer|\.exe(\?|$)|ugapk|apk\.cn|down\.load/i.test(String(url))) e.preventDefault();
       });

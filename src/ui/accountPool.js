@@ -215,7 +215,8 @@
       case 'save': return saveForm();
       case 'cancel': editing = null; return closeDrawer();
       case 'closeDrawer': return closeDrawer();
-      case 'reload': return mountFrame();
+      case 'reload': return reloadFrame();
+      case 'clearauth': return clearAuthAndReload();
       case 'popup': {
         var v = AC.Accounts.byId(selected);
         window.open((v && v.loginUrl) || 'https://www.doubao.com/', '_blank');
@@ -664,6 +665,7 @@
       '<button class="iconbtn' + (capturing ? ' rec' : '') + '" data-p="capture" title="录下这个窗口发的请求，用于找出图接口">' +
       (capturing ? '停止并导出' : '开始抓取') + '</button>'
       : '') +
+      '<button class="iconbtn" data-p="clearauth" title="清除该账号网页 Cookie 与缓存并重新打开登录页">重置登录</button>' +
       '<button class="iconbtn" data-p="reload">刷新</button>' +
       '<button class="iconbtn" data-p="closeDrawer">关闭</button></span></div>' +
       (cal ? '<div class="dw-note">' + (window.desktop
@@ -1299,7 +1301,20 @@
       /* 那块"正在打开"的水牌必须排在 webview **后面**：绝对定位 + 后插入 = 画在页面上面，第一帧一到就摘。 */
       var hintOff = loadHint(host, a.name, a.provider);
       w.addEventListener('dom-ready', function () { hintOff(); apply(); });
-      w.addEventListener('did-stop-loading', hintOff);
+      w.addEventListener('did-stop-loading', function () {
+        hintOff();
+        scheduleMuseStuckCheck(w, a);
+      });
+      w.addEventListener('did-start-loading', function () {
+        w.__museStuckWarned = false;
+        if (w.__museStuckTimer) { clearTimeout(w.__museStuckTimer); w.__museStuckTimer = 0; }
+      });
+      w.addEventListener('did-fail-load', function (e) {
+        if (e && (e.isMainFrame === false || e.errorCode === -3)) return;
+        hintOff();
+        var desc = (e && (e.errorDescription || e.errorCode)) || '网络异常';
+        app.ui.toast(a.name + ' 页面加载失败（' + desc + '）：请检查网络或代理后点右上角「刷新」', 1);
+      });
       ['page-title-updated', 'did-navigate-in-page'].forEach(function (ev) {
         w.addEventListener(ev, apply);
       });
@@ -1319,6 +1334,91 @@
       f.src = url;
       host.appendChild(f);
     }
+  }
+
+  function scheduleMuseStuckCheck(w, a) {
+    if (!a || a.provider !== 'muse' || !w || w.__museStuckWarned) return;
+    if (w.__museStuckTimer) { clearTimeout(w.__museStuckTimer); w.__museStuckTimer = 0; }
+    w.__museStuckTimer = setTimeout(function () {
+      w.__museStuckTimer = 0;
+      if (w.__museStuckWarned || !drawerOpen || mountedFor !== a.id) return;
+      if (typeof w.executeJavaScript !== 'function') return;
+      var probe = '(function(){try{' +
+        'if(!/muse\\.ai/i.test(location.hostname||""))return null;' +
+        'var inp=document.querySelector(\'input[inputmode="email"],input[autocomplete*="username"]\');' +
+        'var pwd=document.querySelector(\'input[type="password"],input[autocomplete="one-time-code"]\');' +
+        'var sub=document.querySelector(\'button[type="submit"]\');' +
+        'if(!inp||pwd||!sub)return null;' +
+        'var ir=inp.getBoundingClientRect(),sr=sub.getBoundingClientRect();' +
+        'if(ir.width<10||sr.width<10)return null;' +
+        'return {disabled:!!sub.disabled};' +
+      '}catch(e){return null;}})()';
+      try {
+        Promise.resolve(w.executeJavaScript(probe, true)).then(function (res) {
+          if (res && res.disabled && !w.__museStuckWarned && drawerOpen && mountedFor === a.id) {
+            w.__museStuckWarned = true;
+            app.ui.toast('Muse 登录按钮仍为灰色禁用：页面未能完成 muse.ai 令牌初始化，请确认代理可访问 muse.ai 后点右上角「刷新」或「重置登录」', 1);
+          }
+        }, function () { void 0; });
+      } catch (e) { void e; }
+    }, 8000);
+  }
+
+  function reloadFrame() {
+    var a = AC.Accounts.byId(selected);
+    if (!a) return;
+    var w = guests[a.id];
+    if (!w) { mountFrame(); return; }
+    var url = a.loginUrl || ((AC.ai.PROVIDERS[a.provider] || {}).login) || 'https://www.doubao.com/';
+    delete pageOut[a.id];
+    delete pageRaw[a.id];
+    if (w.tagName === 'IFRAME') {
+      w.src = url;
+      return;
+    }
+    var hintOff = loadHint(pageHost(a.id), a.name, a.provider);
+    var clearHint = function () {
+      hintOff();
+      w.removeEventListener('dom-ready', clearHint);
+      w.removeEventListener('did-stop-loading', clearHint);
+      w.removeEventListener('did-fail-load', clearHint);
+    };
+    w.addEventListener('dom-ready', clearHint);
+    w.addEventListener('did-stop-loading', clearHint);
+    w.addEventListener('did-fail-load', clearHint);
+    var cur = '';
+    try { cur = (w.getURL && w.getURL()) || ''; } catch (e) { cur = ''; }
+    if (!cur || /^about:blank|^chrome-error:/i.test(cur)) {
+      if (typeof w.loadURL === 'function') w.loadURL(url); else w.src = url;
+    } else if (typeof w.reloadIgnoringCache === 'function') {
+      w.reloadIgnoringCache();
+    } else if (typeof w.reload === 'function') {
+      w.reload();
+    } else {
+      w.src = url;
+    }
+    watchLogin(a);
+  }
+
+  function clearAuthAndReload() {
+    var a = AC.Accounts.byId(selected);
+    if (!a) return;
+    var p = (window.desktop && window.desktop.clearAccountCookies)
+      ? Promise.resolve(window.desktop.clearAccountCookies(a.id))
+      : Promise.resolve(true);
+    var finish = function () {
+      stopWmWatch();
+      delete pageOut[a.id];
+      delete pageRaw[a.id];
+      delete wmLast[a.id];
+      dropGuest(a.id);
+      mountedFor = null;
+      AC.Accounts.update(a.id, { logged: undefined });
+      paintLogin(AC.Accounts.byId(a.id) || a);
+      if (drawerOpen && selected === a.id) mountFrame();
+      app.ui.toast('已清除该账号登录缓存并重新加载页面');
+    };
+    p.then(finish, finish);
   }
 
   /* ---------------- 标定：把豆包页面的真实结构和请求交出来 ---------------- */

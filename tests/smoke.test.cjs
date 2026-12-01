@@ -69,6 +69,15 @@ test('main/security.cjs enforces main window + file:// root origin on IPC', () =
     false
   );
 
+  assert.strictEqual(
+    security.cleanGuestUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) SanTianCanvas/33.4.11 Chrome/130.0.6723.191 Electron/33.4.11 Safari/537.36'),
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.191 Safari/537.36'
+  );
+  assert.strictEqual(
+    security.cleanGuestUserAgent('Mozilla/5.0 SanTian Canvas/1.0.0 Chrome/130.0.0.0 wuxian-huabu/1.0.0 Safari/537.36'),
+    'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36'
+  );
+
   const handlers = {};
   const fakeIpc = {
     handle: (ch, fn) => { handlers[ch] = fn; },

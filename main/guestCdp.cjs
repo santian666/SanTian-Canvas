@@ -105,7 +105,9 @@ function createGuestCdpService({
   });
 
   guards.handleMain('desktop:clearAccountCookies', async (event, id) => {
-    await session.fromPartition(security.accountPartition(id)).clearStorage();
+    const ses = session.fromPartition(security.accountPartition(id));
+    if (typeof ses.clearStorageData === 'function') await ses.clearStorageData();
+    if (typeof ses.clearCache === 'function') await ses.clearCache();
     return true;
   });
 

@@ -7,9 +7,26 @@ function accountPartition(id) {
   return 'persist:doubao-' + String(id || 'default').replace(/[^a-z0-9_-]/gi, '');
 }
 
+function cleanGuestUserAgent(ua) {
+  return String(ua || '')
+    .replace(/\s+Electron\/[^\s]+/gi, '')
+    .replace(/\s+SanTian\s*Canvas\/[^\s]+/gi, '')
+    .replace(/\s+wuxian-huabu\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 function hardenGuestSession(ses, logFn) {
   if (!ses || ses.__guestHard) return;
   ses.__guestHard = true;
+  try {
+    if (typeof ses.getUserAgent === 'function' && typeof ses.setUserAgent === 'function') {
+      const cleanUa = cleanGuestUserAgent(ses.getUserAgent());
+      if (cleanUa) ses.setUserAgent(cleanUa);
+    }
+  } catch (e) {
+    if (logFn) logFn('UA-CLEAN-FAIL ' + String((e && e.message) || e));
+  }
   ses.on('will-download', (event) => { event.preventDefault(); });
   const GUEST_OK = { fullscreen: 1, 'clipboard-sanitized-write': 1, media: 1 };
   try {
@@ -80,6 +97,7 @@ function createIpcGuards(ipcMain, getMainWindows, appRootDir, logFn) {
 
 module.exports = {
   accountPartition,
+  cleanGuestUserAgent,
   hardenGuestSession,
   isMainSender,
   createIpcGuards
