@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to upload to
-        required: true
-        default: v1.0.0
+        description: Release tag (leave empty to use v<package.json version>)
+        required: false
+        default: ''
         type: string
   push:
     tags:
@@ -46,7 +46,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $pkgVer = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            if ("${{ inputs.tag }}".Trim()) { "${{ inputs.tag }}".Trim() } else { "v$pkgVer" }
+          } else {
+            "${{ github.ref_name }}"
+          }
           $exe = Get-ChildItem -Path "dist-release" -Filter "SanTian-Canvas-*-Setup.exe" | Select-Object -First 1
           if (-not $exe) { throw "Setup exe not found in dist-release" }
           gh release view $tag --repo "${{ github.repository }}" 2>$null | Out-Null

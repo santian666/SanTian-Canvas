@@ -1,6 +1,6 @@
 {
   "name": "wuxian-huabu",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "SanTian Canvas：节点式 AI 画布桌面软件",
   "main": "boot.cjs",
@@ -10,6 +10,7 @@
     "check": "node scripts/check.cjs",
     "test": "node tests/smoke.test.cjs",
     "pack:asar": "node scripts/pack-asar.cjs",
+    "bump": "node scripts/bump-version.cjs",
     "build:exe": "electron-builder --win nsis --x64"
   },
   "devDependencies": {
