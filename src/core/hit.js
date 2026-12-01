@@ -343,9 +343,7 @@
 
     edgeAt(sp) {
       const { doc, camera: cam } = this.app;
-      /* 藏起来的线点不中（跟渲染器同一套判据，见 AC.edgeVis）：
-         不然会出现在看不见的地方一剪子把线剪断、或者莫名选中一条没有的线。
-         它现在给的是「这一帧要画的那些」那份清单，不是全表 —— 5000 条线时鼠标一动就扫一遍全表 */
+      /* 命中测试与渲染共用 AC.edgeVis：所有可见连线始终可点击选中或双击剪断 */
       const vis = AC.edgeVis(doc, this.app.selection.ids, this.app.selectedEdges, this.app.hotEdges);
       const w = cam.toWorld(sp.x, sp.y);
       const tol = EDGE_HIT / (cam.scale || 1) + 1e-6;    // 容差换算到世界，跟 nodeAt 同一口径

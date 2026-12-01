@@ -4,6 +4,7 @@
   var FONT_STACK = '"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif';
   var EDGE_FLASH_MS = 520;
   var EDGE_COLOR = '#a3a3a3';      // 参考截图量的：连线是中灰，不是蓝色
+  var EDGE_HI_COLOR = '#dcdcdc';   // 选中节点时，与其直接相连的线略微提亮，方便辨认上下游
   var RING_COLOR = '#a8a8a8';      // 选中/悬停描边：截图实测 3px 亮灰 + 外圈一道更暗的分隔
   var DOT_ANIM_MS = 150;           // + 圆钮呼出/收回的时长
   var DOT_MAGNET_MULT = 6;         // 磁吸范围 = 圆钮直径的 6 倍
@@ -148,40 +149,10 @@
     return L;
   };
 
-  /** 这一帧哪些连线该露出来（用户 2026-10-18 定的）：画布平时不铺一张网，线只在跟"你手上这件事"有关时出现 ——
-        · 选中节点 A → 只露 A 连出去/连进来的那几根（A→C 亮，B→C 不亮）；
-        · 选中节点 C → C 是汇进来的那头，所以 A→C、B→C 都露；
-        · 什么也没选 → 露这一阵子刚连好的那几根（hot），到鼠标左键点画布空白处一起收掉；
-        · 中键拖动只搬视野、不动选中，所以刚连好的那根一直露着。
-      连着画两根线两根都算"刚连好"（hot 是攒着的，不是只记最后一根）。
-      渲染和命中测试都问这一个函数：看不见的线也不该点得中，否则一剪子剪在看不见的东西上。 */
-  /* 这份清单跟着「选中那串 / 选中的线 / 刚连好的那批 / 文档改动记号」缓存：
-     平移缩放画布时这四样一个都没变，5000 条线就不必每帧重拼一遍（框选之后那一屏的账，
-     有一半是这种重复劳动 —— 2026-10-20 实测：光算清单+算路径，视野里只有 3 张卡也要 12 毫秒一帧） */
-  var EVIS = { sel: null, selE: null, hot: null, rev: -1, stamp: -1, out: null };
-
-  AC.edgeVis = function (doc, sel, selEdges, hot) {
-    /* 返回「这一帧要画的线」那份清单（不再是 id 字典）：5000 条线时画的那遍和点的那遍
-       都只跟着清单走，不用每帧再把全表扫一遍。重复的（两头都选中）只留一次。 */
-    var c = EVIS;
-    if (c.out && c.sel === sel && c.selE === selEdges && c.hot === hot &&
-      c.rev === doc._rev && c.stamp === doc._edgeStamp) return c.out;
-    var out = [], seen = {}, i, j;
-    function take(e) {
-      if (!e || seen[e.id]) return;
-      seen[e.id] = 1; out.push(e);
-    }
-    for (i = 0; i < (selEdges || []).length; i++) take(doc.edgeById(selEdges[i]));
-    if (sel && sel.length) {
-      for (i = 0; i < sel.length; i++) {
-        var list = doc.adj(sel[i]);
-        for (j = 0; j < list.length; j++) take(list[j]);
-      }
-    } else {
-      for (var k in hot) if (hot[k]) take(doc.edgeById(k));
-    }
-    EVIS = { sel: sel, selE: selEdges, hot: hot, rev: doc._rev, stamp: doc._edgeStamp, out: out };
-    return out;
+  /** 所有已建立的连线始终保持常显（不再随取消选中而隐藏），方便一眼分辨节点间的互联关系；
+      渲染和命中测试共用这一入口，保证看得见的线都可以直接点击选中或双击剪断。 */
+  AC.edgeVis = function (doc) {
+    return doc && doc.edges ? doc.edges : [];
   };
 
   AC.pointOnBezier = function (p, t) {
@@ -1859,9 +1830,8 @@
       selected: (opts.selectedEdges || [])[0], now: now,
       flash: opts.flash, forExport: opts.forExport, view: [vx0, vy0, vx1, vy1]
     };
-    /* 导出要的是"这张图长什么样"，所以整张图的线全画；屏幕上才按选中关系收着画。
-       屏幕上还只跟着「这一帧该画的那些」走 —— 5000 条线时不再每帧把全表扫一遍。 */
-    var eList = opts.forExport ? doc.edges : AC.edgeVis(doc, opts.selection, opts.selectedEdges, opts.edgeHot);
+    /* 所有节点连线在屏幕与导出中始终保持绘制，选中节点直接相连的线略微提亮以突出上下游 */
+    var eList = AC.edgeVis(doc);
     var solid = null, special = null, batch = Object.create(null);
     var sc0 = ctx.__scale || 1;
     for (i = 0; i < eList.length; i++) {
@@ -1874,14 +1844,15 @@
       var g = edgeGeom(ctx, doc, eg, eopts);
       if (!g) continue;
       if (!eg.dashed && !opts.forExport) (solid || (solid = [])).push(eg);
-      /* 归堆的键 = 虚/实 + 线宽（按 0.25 像素分档，看起来一样就并到同一条路径里） */
-      var bkey = (eg.dashed ? 'd' : 's') + Math.round(g.w * 4);
-      var b0 = batch[bkey] || (batch[bkey] = { w: g.w, dashed: eg.dashed, list: [] });
+      /* 归堆的键 = 虚/实 + 节点高亮与否 + 线宽（按 0.25 像素分档，看起来一样就并到同一条路径里） */
+      var hi = !opts.forExport && selSet.size > 0 && (selSet.has(eg.from) || selSet.has(eg.to));
+      var bkey = (eg.dashed ? 'd' : 's') + (hi ? 'h' : 'n') + Math.round(g.w * 4);
+      var b0 = batch[bkey] || (batch[bkey] = { w: g.w, dashed: eg.dashed, hi: hi, list: [] });
       b0.list.push(g.p);
     }
     for (var bk in batch) {
       var b = batch[bk];
-      ctx.strokeStyle = EDGE_COLOR;
+      ctx.strokeStyle = b.hi ? EDGE_HI_COLOR : EDGE_COLOR;
       ctx.lineWidth = b.w;
       ctx.setLineDash(b.dashed ? edgeDash(b.w, sc0) : []);
       ctx.beginPath();

@@ -954,6 +954,35 @@ test('AC.nodeTaskInfo auto-detects task mode from upstream inputs and drives gen
   assert.strictEqual(AC.cancelLabel('', 'text'), '取消生成');
 });
 
+test('AC.edgeVis always keeps all edges visible and hit-testable even with empty selection', () => {
+  const { AC } = createBrowserSandbox(true);
+  const app = makeFakeApp(AC);
+
+  const a = AC.makeNode('text', 0, 0, { w: 200, h: 120 });
+  const b = AC.makeNode('image', 400, 0, { w: 200, h: 120 });
+  const c = AC.makeNode('video', 800, 0, { w: 200, h: 120 });
+  app.doc.add(a);
+  app.doc.add(b);
+  app.doc.add(c);
+  const e1 = app.doc.addEdge(app.doc.makeEdge(a.id, b.id));
+  const e2 = app.doc.addEdge(app.doc.makeEdge(b.id, c.id));
+
+  app.selection.clear();
+  app.selectedEdges = [];
+  app.hotEdges = {};
+
+  const vis = AC.edgeVis(app.doc, app.selection.ids, app.selectedEdges, app.hotEdges);
+  assert.strictEqual(vis.length, 2);
+  assert.strictEqual(vis[0].id, e1.id);
+  assert.strictEqual(vis[1].id, e2.id);
+
+  const path = AC.edgePath(a, b, null, null, e1);
+  const mid = AC.pointOnBezier(path, 0.5);
+  const sp = app.camera.toScreen(mid.x, mid.y);
+  const hit = app.hit.edgeAt(sp);
+  assert.ok(hit && hit.id === e1.id);
+});
+
 Promise.all(asyncTests.map(async (t) => {
   try {
     await t.promise;
